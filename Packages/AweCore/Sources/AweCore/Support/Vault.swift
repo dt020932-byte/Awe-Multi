@@ -3,11 +3,13 @@ import Foundation
 import Security
 
 /// 登录快照放钥匙串，不同步。有的自签包用不了钥匙串，就放在 App 自己的目录里：开机解锁前读不了，不进备份
-enum Vault {
-    private static let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "awe.session", kSecAttrAccount as String: "current"]
-    private static let file = URL.applicationSupportDirectory.appending(path: "session.bin")
+struct Vault {
+    let id: UUID
+    private var account: String { id == AccountBook.legacy ? "current" : id.uuidString }
+    private var query: [String: Any] { [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "awe.session", kSecAttrAccount as String: account] }
+    private var file: URL { URL.applicationSupportDirectory.appending(path: id == AccountBook.legacy ? "session.bin" : "session-\(account).bin") }
 
-    static func write(_ d: Data) {
+    func write(_ d: Data) {
         let attrs: [String: Any] = [kSecValueData as String: d, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         var st = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
         if st == errSecItemNotFound { st = SecItemAdd(query.merging(attrs) { $1 } as CFDictionary, nil) }
@@ -22,13 +24,13 @@ enum Vault {
         } catch { DYLiveModel.log("DDSESSION 存不下来 \((error as NSError).code)") }
     }
 
-    static func read() -> Data? {
+    func read() -> Data? {
         var out: CFTypeRef?
         let st = SecItemCopyMatching(query.merging([kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]) { $1 } as CFDictionary, &out)
         return st == errSecSuccess ? out as? Data : try? Data(contentsOf: file)
     }
 
-    static func delete() {
+    func delete() {
         SecItemDelete(query as CFDictionary)
         try? FileManager.default.removeItem(at: file)
     }

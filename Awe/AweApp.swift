@@ -106,7 +106,10 @@ final class Router {
     @ObservationIgnored var loginHosts: [UUID] = []
     /// 评论、赞这些互动消息的未读数
     var unread = 0
-    func countNotices() async { if let n = await AweClient.shared.unreadNotices() { unread = n } }
+    func countNotices() async {
+        let generation = AweClient.shared.generation
+        if let n = await AweClient.shared.unreadNotices(), generation == AweClient.shared.generation { unread = n }
+    }
     /// 消息按钮上的角标，设置里可以关掉
     var allUnread: Int { hidesBadge ? 0 : unread + Inbox.shared.unread }
     var hidesBadge = UserDefaults.standard.bool(forKey: "badge.hidden") { didSet { UserDefaults.standard.set(hidesBadge, forKey: "badge.hidden") } }
@@ -177,8 +180,15 @@ struct RootView: View {
         }
         .animation(.smooth(duration: 0.3), value: router.notice)
         .onChange(of: client.generation) {
+            router.unread = 0
+            router.guesses = []
             router.following.reset()
-            Task { await router.recommended.renew() }
+            router.live.reset()
+            if router.path.last == .settings {
+                router.path = [.me, .settings]
+            } else if router.path.contains(where: { if case .chat = $0 { return true }; return false }) {
+                router.path = [.messages]
+            }
         }
         .onAppear { AweClient.logLaunch("root") }
         .task {
@@ -187,6 +197,8 @@ struct RootView: View {
             await Updater.shared.peek()
         }
         .task(id: "\(client.generation)|\(client.session)") {
+            guard client.session != .unknown else { return }
+            if client.generation > 0 { Task { await router.recommended.renew() } }
             await router.countNotices()
             // 刚启动先让视频出来
             try? await Task.sleep(for: .seconds(3))

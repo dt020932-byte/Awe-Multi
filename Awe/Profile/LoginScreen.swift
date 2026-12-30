@@ -33,6 +33,7 @@ struct LoginScreen: View {
         .background { if !session.needsWeb, !session.isSignedIn { WebHost(view: session.webView).frame(width: 420, height: 760).scaleEffect(0.01).opacity(0.01).allowsHitTesting(false).accessibilityHidden(true) } }
         .presentationDetents(session.needsWeb ? [.large] : [.height(content - base)])
         .presentationDragIndicator(.hidden)
+        .onDisappear { session.cancel() }
         .quietSheet()
         // 让人看清「登录成功」再收起来
         .task(id: session.isSignedIn) {

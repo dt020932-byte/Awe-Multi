@@ -15,6 +15,7 @@ struct SettingsScreen: View {
     var body: some View {
         Form {
             Group {
+                AccountsSection()
                 Section {
                     Picker("外观", selection: $appearance) { ForEach(Appearance.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) } }
                     NavigationLink("频道") { StreamSettings().page(.grouped) }
@@ -64,7 +65,7 @@ struct SettingsScreen: View {
                 }
                 if client.session == .signedIn {
                     Section {
-                        SignOutButton()
+                        SignOutButton().disabled(client.changingAccount)
                     }
                 }
             }
@@ -125,5 +126,50 @@ private struct StreamSettings: View {
         .navigationTitle("频道")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: order.shown) { _, shown in if !shown.contains(router.stream) { router.stream = order.first } }
+    }
+}
+
+private struct AccountsSection: View {
+    @Environment(AweClient.self) private var client
+    @Environment(Router.self) private var router
+    @State private var removing: SavedAccount?
+
+    var body: some View {
+        Section {
+            ForEach(client.accounts) { account in
+                let current = account.id == client.currentAccountID
+                Button {
+                    Task {
+                        do { try await client.switchAccount(to: account.id) }
+                        catch { router.handle(error) }
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        Avatar(url: account.avatar, size: 38)
+                        Text(account.name).lineLimit(1)
+                        Spacer()
+                        if current {
+                            if client.changingAccount { ProgressView() }
+                            else { Label("当前账号", systemImage: "checkmark").font(.footnote).foregroundStyle(.secondary) }
+                        }
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .disabled(current)
+                .swipeActions(allowsFullSwipe: false) {
+                    if !current { Button("移除", role: .destructive) { removing = account } }
+                }
+            }
+            Button("添加账号", systemImage: "person.badge.plus") { router.showsLogin = true }
+        } header: {
+            Text("账号")
+        } footer: {
+            if client.accounts.count > 1 { Text("点按切换账号，左滑可从本机移除其他账号。") }
+        }
+        .disabled(client.changingAccount || client.session == .unknown)
+        .confirmationDialog("从本机移除这个账号？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { account in
+            Button("移除“\(account.name)”", role: .destructive) { client.removeAccount(account.id) }
+        } message: { _ in Text("下次使用时需要重新登录。") }
     }
 }

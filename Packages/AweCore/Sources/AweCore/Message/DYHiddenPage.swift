@@ -41,7 +41,7 @@ final class DYHiddenPage: NSObject, WKNavigationDelegate {
             Self.holder.addSubview(w)
             DYLiveModel.log("DDPAGE \(tag) create")
         }
-        if w.url?.path != url.path, !w.isLoading || failed {
+        if failed || w.url?.path != url.path && !w.isLoading {
             failed = false
             w.load(URLRequest(url: url))
         }
@@ -80,7 +80,7 @@ final class DYHiddenPage: NSObject, WKNavigationDelegate {
 
     private func make() -> WKWebView {
         let cfg = WKWebViewConfiguration()
-        cfg.websiteDataStore = .default()
+        cfg.websiteDataStore = AccountSpace.shared.store
         cfg.mediaTypesRequiringUserActionForPlayback = .all
         cfg.allowsInlineMediaPlayback = true
         cfg.allowsPictureInPictureMediaPlayback = false

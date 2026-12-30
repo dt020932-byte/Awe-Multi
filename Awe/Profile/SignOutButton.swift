@@ -13,7 +13,7 @@ struct SignOutButton: View {
     var body: some View {
         Button(role: .destructive) { asks = true } label: { ZStack { if isLeaving { ProgressView() } else { Text("退出登录") } }.frame(maxWidth: .infinity) }
             .disabled(isLeaving)
-            .confirmationDialog("退出登录？", isPresented: $asks, titleVisibility: .visible) {
+            .confirmationDialog("退出当前账号？其他账号会保留。", isPresented: $asks, titleVisibility: .visible) {
                 Button("退出登录", role: .destructive) { leave() }
             }
             .background {

@@ -57,10 +57,10 @@ struct ChatScreen: View {
         }
         .safeAreaBar(edge: .bottom) {
             Composer(placeholder: "发消息", draft: draft, onPhoto: { data in
-                guard Features.sendingEnabled else { router.say(Features.sendingNote); return }
+                guard canSend() else { return }
                 chat.send(image: data)
             }) {
-                guard Features.sendingEnabled else { router.say(Features.sendingNote); return }
+                guard canSend() else { return }
                 chat.send(draft.text)
                 draft.clear()
             }
@@ -82,6 +82,12 @@ struct ChatScreen: View {
         .onChange(of: draft.isFocused) { _, on in if on { chat.composeBegan() } }
         .task(id: "\(tries)|\(client.generation)") { await chat.run() }
         .fullScreenCover(item: $picture) { PictureViewer(url: $0.url, key: $0.key, data: $0.data) }
+    }
+
+    private func canSend() -> Bool {
+        guard !client.changingAccount else { return false }
+        guard client.session == .signedIn, !chat.needsLogin else { router.showsLogin = true; return false }
+        return true
     }
 
     @ViewBuilder private func row(_ m: ChatMessage, showsSender: Bool, leads: Bool) -> some View {
@@ -127,7 +133,7 @@ struct ChatScreen: View {
         switch m.state {
         case .sending: ProgressView().controlSize(.small).padding(.bottom, 10)
         case .failed:
-            Button("重新发送", systemImage: "exclamationmark.circle.fill") { if Features.sendingEnabled { chat.retry(m) } else { router.say(Features.sendingNote) } }
+            Button("重新发送", systemImage: "exclamationmark.circle.fill") { if canSend() { chat.retry(m) } }
                 .labelStyle(.iconOnly).foregroundStyle(.red).buttonStyle(.plain).frame(width: 32, height: 40)
         case .unconfirmed: Text("未确认").font(.caption2).foregroundStyle(.secondary).padding(.bottom, 12)
         case .sent: EmptyView()

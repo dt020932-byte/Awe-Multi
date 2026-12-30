@@ -55,8 +55,8 @@ enum DYWebScripts {
       e.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:24,clientY:100}));
       return true;
     };
-    const failure=code=>typeof isDraftWrite==='undefined'?null:code;
-    if (window.__ddNativeChatID !== id) return failure('conversationChanged');
+    const failure=code=>typeof action!=='undefined' && action==='send'?'sendUnavailable':code;
+    if (!window.__ddNativeChatMatches?.(id)) return failure('conversationChanged');
     const row = document.querySelector('[class*="messageMsgInputinputRow"]');
     const element = row?.querySelector('[contenteditable]');
     let fiber = element?.[Object.keys(element).find(k=>k.startsWith('__reactFiber'))], editor;
@@ -70,7 +70,7 @@ enum DYWebScripts {
     const actions=()=>row.querySelector('[class*="messageMsgInputinputAction"]');
     const sendButton=()=>actions()?.querySelector('.e2e-send-msg-btn');
     const snapshot=()=>{
-      if(window.__ddNativeChatID!==id || !element.isConnected) return null;
+      if(!window.__ddNativeChatMatches?.(id) || !element.isConnected) return null;
       const latestZone=editor.getContentState().getZoneState('0');
       if(!latestZone) return null;
       const map=textMap(latestZone),point=modelPoint(latestZone,map,0);
@@ -148,7 +148,7 @@ enum DYWebScripts {
     }
     // The webpage may commit a new editor state on its next update.
     for(let attempt=0;attempt<=8;attempt++) {
-      if(window.__ddNativeChatID!==id || !element.isConnected) return 'conversationChanged';
+      if(!window.__ddNativeChatMatches?.(id) || !element.isConnected) return 'conversationChanged';
       if(rawText()===text) {
         const updated=snapshot();
         if(updated) return updated;
@@ -166,12 +166,12 @@ enum DYWebScripts {
     if(action==='emoji') target=actions()?.querySelector('[class*="messageMsgInputiconAction"]');
     if(action==='send') {
       for(let attempt=0;attempt<=8;attempt++) {
-        if(window.__ddNativeChatID!==id || !element.isConnected || rawText()!==expected) return 'sendUnavailable';
+        if(!window.__ddNativeChatMatches?.(id) || !element.isConnected || rawText()!==expected) return 'sendUnavailable';
         target=sendButton();
         if(target && !target.disabled && target.getAttribute('aria-disabled')!=='true' && Number(getComputedStyle(target).opacity)>0.5) {
           invoke(target);
           for(let confirmation=0;confirmation<=20;confirmation++) {
-            if(window.__ddNativeChatID!==id || !element.isConnected) return 'sendUnconfirmed';
+            if(!window.__ddNativeChatMatches?.(id) || !element.isConnected) return 'sendUnconfirmed';
             if(rawText()==='') {
               const updated=snapshot();
               if(updated) return updated;
@@ -196,13 +196,14 @@ enum DYWebScripts {
     /// 选图、确认发送
     static let sendImage = #"""
     const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-    if(window.__ddNativeChatID!==id) return 'conversationChanged';
+    if(!window.__ddNativeChatMatches?.(id)) return 'conversationChanged';
     const row=document.querySelector('[class*="messageMsgInputinputRow"]');
     const input=row?.querySelector('[class*="messageMsgInputinputAction"] input.semi-upload-hidden-input');
     if(!input) return 'uploadUnavailable';
     const modalBox=()=>document.querySelector('.semi-modal [class*="MsgInputSendFileModalbox"]');
     document.querySelectorAll('.semi-modal [class*="MsgInputSendFileModalbtnCancle"]').forEach(b=>b.click());
     for(let i=0;i<20 && modalBox();i++) await sleep(50);
+    if(modalBox() || !input.isConnected || !window.__ddNativeChatMatches?.(id)) return 'conversationChanged';
     const bin=atob(b64), bytes=new Uint8Array(bin.length);
     for(let i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
     const transfer=new DataTransfer();
@@ -214,8 +215,8 @@ enum DYWebScripts {
       sure=document.querySelector('.semi-modal [class*="MsgInputSendFileModalbtnSure"]');
       if(!sure) await sleep(50);
     }
-    if(!sure) return 'modalUnavailable';
-    if(window.__ddNativeChatID!==id) {
+    if(!sure) return 'sendUnconfirmed';
+    if(!window.__ddNativeChatMatches?.(id)) {
       document.querySelector('.semi-modal [class*="MsgInputSendFileModalbtnCancle"]')?.click();
       return 'conversationChanged';
     }
@@ -235,7 +236,7 @@ enum DYWebScripts {
         if (typeof value === 'string' || typeof value === 'number' || typeof value === 'bigint') return String(value);
         return null;
       };
-      const kind = user => user.type === 2 || user.type === 'group' ? 2 : 1;
+      const kind = user => user.type === 2 || user.type === '2' || user.type === 'group' ? 2 : 1;
       const key = user => { const id = identifier(user.uid); return id ? kind(user) + '|' + id : null; };
       function inspect(expected) {
         if (location.hostname !== 'www.douyin.com' || !['/video/' + expected, '/note/' + expected].includes(location.pathname.replace(/\/$/, ''))) return {state: 'wrong-work'};

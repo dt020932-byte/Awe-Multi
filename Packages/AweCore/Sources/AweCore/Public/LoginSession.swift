@@ -51,5 +51,6 @@ public final class LoginSession: ObservableObject {
     public func showPhone() { page.showCodeTab() }
     public func sendCode(to phone: String, area: Area) { page.sendCode(phone: phone.filter(\.isNumber), area: area.code) }
     public func signIn(phone: String, area: Area, code: String) { page.login(phone: phone.filter(\.isNumber), area: area.code, code: code.filter(\.isNumber)) }
+    public func cancel() { page.cancel() }
     public func restart() { page.returnToLogin() }
 }

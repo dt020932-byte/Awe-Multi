@@ -18,9 +18,7 @@ final class SessionKeeper: NSObject, WKHTTPCookieStoreObserver {
 
     /// 启动时调用，返回时 cookie 已经是能用的了
     func start() async {
-        last = await DYLoginState.sessionValue()
-        if last == nil, Vault.read() != nil { _ = await restore(why: "启动时没有 cookie") }
-        WKWebsiteDataStore.default().httpCookieStore.add(self)
+        await observeCurrentAccount()
         timer = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(300))
@@ -29,14 +27,32 @@ final class SessionKeeper: NSObject, WKHTTPCookieStoreObserver {
         }
     }
 
-    nonisolated func cookiesDidChange(in store: WKHTTPCookieStore) { Task { @MainActor in await self.check() } }
+    func observeCurrentAccount() async {
+        lastRestore = .distantPast
+        let store = AccountSpace.shared.store
+        let current = await DYLoginState.sessionValue(in: store)
+        guard store === AccountSpace.shared.store else { return }
+        last = current
+        if last == nil, AccountSpace.shared.vault.read() != nil { _ = await restore(why: "启动时没有 cookie") }
+        guard store === AccountSpace.shared.store else { return }
+        store.httpCookieStore.add(self)
+    }
 
-    private func check() async {
+    func detach() {
+        AccountSpace.shared.store.httpCookieStore.remove(self)
+        last = nil
+    }
+
+    nonisolated func cookiesDidChange(in store: WKHTTPCookieStore) { Task { @MainActor in await self.check(store) } }
+
+    private func check(_ store: WKHTTPCookieStore) async {
+        guard store === AccountSpace.shared.store.httpCookieStore, !isOurs else { return }
         let now = await DYLoginState.sessionValue(), before = last
+        guard store === AccountSpace.shared.store.httpCookieStore, !isOurs else { return }
         last = now
         guard before != nil, now == nil, !isOurs else { return }
         DYLiveModel.log("DDSESSION cookie 不见了，不是我们清的")
-        if await restore(why: "cookie 丢失") { return }
+        if await restore(why: "cookie 丢失") || store !== AccountSpace.shared.store.httpCookieStore { return }
         NotificationCenter.default.post(name: .aweSessionChanged, object: nil)
     }
 
@@ -53,8 +69,9 @@ final class SessionKeeper: NSObject, WKHTTPCookieStoreObserver {
     /// 登录好了、以及之后隔一阵调一次
     func save() async {
         guard !isOurs else { return }
-        let cookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies().filter { Self.isDouyin($0.domain) }
-        guard let session = cookies.first(where: { $0.name == "sessionid" && !$0.value.isEmpty })?.value else { return }
+        let store = AccountSpace.shared.store
+        let cookies = await store.httpCookieStore.allCookies().filter { Self.isDouyin($0.domain) }
+        guard store === AccountSpace.shared.store, !isOurs, let session = cookies.first(where: { $0.name == "sessionid" && !$0.value.isEmpty })?.value else { return }
         var s = Snapshot(cookies: cookies.map(Self.pack), web: [:])
         if let web = AweClient.shared.bridge.webIfLoaded, web.url?.host == "www.douyin.com",
            let raw = try? await web.callAsyncJavaScript("""
@@ -63,6 +80,7 @@ final class SessionKeeper: NSObject, WKHTTPCookieStoreObserver {
            return out;
            """, contentWorld: .page) as? [String: Any] { s.web = raw.compactMapValues { $0 as? String } }
         // 网页没开着就沿用上次存的，不能拿空的冲掉
+        guard store === AccountSpace.shared.store, !isOurs else { return }
         if s.web.isEmpty, let old = Self.load(), old.cookies.contains(where: { $0["name"] == "sessionid" && $0["value"] == session }) { s.web = old.web }
         if let n = DYNativeTicket.exportState(), DYCookieJar.shared.value("sessionid") == session {
             s.jar = DYCookieJar.shared.cookies
@@ -70,16 +88,16 @@ final class SessionKeeper: NSObject, WKHTTPCookieStoreObserver {
             s.key = n.key
         }
         guard let d = try? JSONEncoder().encode(s) else { return }
-        Vault.write(d)
+        AccountSpace.shared.vault.write(d)
         DYLiveModel.log("DDSESSION 快照 cookie=\(cookies.count) 密钥=\(s.web.count) 原生=\(s.ticket != nil)")
     }
 
-    func forget() { Vault.delete() }
+    func forget() { AccountSpace.shared.vault.delete() }
 
     /// 现在这份登录，写成看得懂的 JSON
     func export() async throws -> URL {
         await save()
-        guard let d = Vault.read(), let o = try? JSONSerialization.jsonObject(with: d) else { throw AweError.needsLogin }
+        guard let d = AccountSpace.shared.vault.read(), let o = try? JSONSerialization.jsonObject(with: d) else { throw AweError.needsLogin }
         // 上次没分享成留下的
         for old in (try? FileManager.default.contentsOfDirectory(at: .temporaryDirectory, includingPropertiesForKeys: nil)) ?? [] where old.lastPathComponent.hasPrefix("Awe_login_") { try? FileManager.default.removeItem(at: old) }
         let url = URL.temporaryDirectory.appending(path: "Awe_login_\(Int(Date.now.timeIntervalSince1970)).json")
@@ -87,7 +105,7 @@ final class SessionKeeper: NSObject, WKHTTPCookieStoreObserver {
         return url
     }
 
-    private static func load() -> Snapshot? { Vault.read().flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) } }
+    private static func load() -> Snapshot? { AccountSpace.shared.vault.read().flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) } }
 
     private func restore(why: String) async -> Bool {
         // 刚恢复过又丢，说明这份已经不能用了
@@ -109,14 +127,15 @@ final class SessionKeeper: NSObject, WKHTTPCookieStoreObserver {
         defer { Task { try? await Task.sleep(for: .seconds(2)); isOurs = false } }
         DYCookieJar.dropNativeSession(reason: "import")
         await apply(s)
-        Vault.write(clean)
+        AccountSpace.shared.vault.write(clean)
         DYLiveModel.log("DDSESSION 导入\(last == nil ? "失败" : "成功")")
         guard last != nil else { throw AweError.failed("导入失败，请重试") }
     }
 
     private func apply(_ s: Snapshot) async {
-        let store = WKWebsiteDataStore.default().httpCookieStore
+        let store = AccountSpace.shared.store.httpCookieStore
         for c in s.cookies.compactMap(Self.unpack) { await store.setCookie(c) }
+        guard store === AccountSpace.shared.store.httpCookieStore else { return }
         if let jar = s.jar, let ticket = s.ticket, let key = s.key {
             DYCookieJar.shared.replaceAll(jar)
             DYNativeTicket.importState(ticket: ticket, key: key)
@@ -124,7 +143,8 @@ final class SessionKeeper: NSObject, WKHTTPCookieStoreObserver {
         }
         if !s.web.isEmpty { _ = await StorageWriter().write(s.web) }
         DYNativeCookies.invalidate()
-        last = await DYLoginState.sessionValue()
+        let value = await DYLoginState.sessionValue()
+        if store === AccountSpace.shared.store.httpCookieStore { last = value }
     }
 
     private static func isDouyin(_ domain: String) -> Bool {
@@ -158,7 +178,7 @@ private final class StorageWriter: NSObject, WKNavigationDelegate {
 
     func write(_ entries: [String: String]) async -> Bool {
         let cfg = WKWebViewConfiguration()
-        cfg.websiteDataStore = .default()
+        cfg.websiteDataStore = AccountSpace.shared.store
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: cfg)
         web.navigationDelegate = self
         defer { web.navigationDelegate = nil }

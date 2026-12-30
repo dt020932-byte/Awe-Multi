@@ -27,10 +27,11 @@ struct MeScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                if client.session == .signedIn && client.me == nil { settings }
                 Button("消息", systemImage: "bubble") { router.open(.messages) }.badge(router.allUnread)
             }
         }
-        .onChange(of: client.generation) { lists = [:] }
+        .onChange(of: client.generation) { lists = [:]; resume = GridResume() }
     }
 
     private var content: some View {
@@ -48,7 +49,7 @@ struct MeScreen: View {
             await client.loadMe()
             await list(kind).reload()
         }
-        .task(id: kind) { if !list(kind).hasLoaded { await list(kind).loadMore() } }
+        .task(id: "\(client.generation)|\(kind)") { if !list(kind).hasLoaded { await list(kind).loadMore() } }
         // 启动时没拿到资料的话，进来再拿一次，不然一直转圈
         .task { if client.me == nil { await client.loadMe() } }
     }
@@ -62,7 +63,8 @@ struct MeScreen: View {
     private func list(_ k: Library) -> Paged<Post> {
         if let l = lists[k] { return l }
         let l = Paged<Post> { try await AweClient.shared.library(k, $0) }
-        DispatchQueue.main.async { if lists[k] == nil { lists[k] = l } }
+        let generation = client.generation
+        DispatchQueue.main.async { if generation == client.generation, lists[k] == nil { lists[k] = l } }
         return l
     }
 }

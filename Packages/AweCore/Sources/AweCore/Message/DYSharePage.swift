@@ -8,19 +8,30 @@ enum DYSharePage {
     private static let page = DYHiddenPage(tag: "share", scripts: [DYWebScripts.shareBridge], idleSeconds: 45)
     /// 结果没确认的不许再发，免得对方收到两遍
     private static var unconfirmed = Set<String>()
-    private static var busy = false
+    private static var inFlight: UUID?
 
-    static func reset() { page.close(); unconfirmed = [] }
+    static func reset() { inFlight = nil; page.close() }
+
+    private static func key(_ url: URL, _ recipient: String) -> String {
+        AccountSpace.shared.book.active.uuidString + "|" + url.lastPathComponent + "|" + recipient
+    }
+
+    static func canRetry(_ url: URL, recipient: String) -> Bool {
+        !unconfirmed.contains(key(url, recipient))
+    }
 
     /// recipient：`1|对方uid` 或 `2|群会话id`
     static func send(_ url: URL, to recipient: String, note: String) async throws {
-        let work = url.lastPathComponent, once = work + "|" + recipient
+        let work = url.lastPathComponent, once = key(url, recipient)
         guard !unconfirmed.contains(once) else { throw AweError.failed("可能已发送，请到消息中查看") }
-        guard !busy else { throw AweError.failed("正在发送，请稍候") }
-        busy = true
-        defer { busy = false; page.rest() }
+        guard inFlight == nil else { throw AweError.failed("正在发送，请稍候") }
+        let token = UUID()
+        inFlight = token
+        defer { if inFlight == token { inFlight = nil; page.rest() } }
         guard let web = page.open(url) else { throw AweError.failed("发送失败，请稍后重试") }
         try await ready(web, url: url, work: work)
+        try Task.checkCancellation()
+        guard page.web === web, !AweClient.shared.changingAccount else { throw CancellationError() }
         let t0 = Date()
         var state = "unconfirmed"
         if let raw = try? await web.callAsyncJavaScript("return JSON.stringify(await window.__ddNativeForward.send(expected, recipient, note));",
@@ -31,7 +42,10 @@ enum DYSharePage {
         // 分享框发完和网页发私信一样会换 sessionid，作废原生 cookie，免得接着轮询用旧的被判 session 异常
         DYNativeCookies.invalidate()
         DYLiveModel.log("DDFORWARD send=\(state) ms=\(Int(Date().timeIntervalSince(t0) * 1000))")
-        if ["unconfirmed", "note-rejected", "note-unconfirmed"].contains(state) { unconfirmed.insert(once) }
+        // 只有明确未提交时才允许再次分享。留言失败也不能重发视频。
+        if !["sent", "note-unavailable", "rejected", "missing-recipient", "login", "not-ready", "wrong-work", "empty"].contains(state) {
+            unconfirmed.insert(once)
+        }
         switch state {
         case "sent": return
         case "note-unavailable": throw AweError.failed("暂时无法附带留言")
@@ -49,6 +63,7 @@ enum DYSharePage {
     private static func ready(_ web: WKWebView, url: URL, work: String) async throws {
         var asked = false
         for round in 0..<100 {
+            try Task.checkCancellation()
             if page.failed || page.web !== web { throw AweError.failed("网络连接失败") }
             if web.url?.lastPathComponent == work,
                let raw = try? await web.evaluateJavaScript(DYWebScripts.openSharePanel) as? String,
@@ -57,7 +72,7 @@ enum DYSharePage {
                 if state == "ready",
                    let s = try? await web.callAsyncJavaScript("return window.__ddNativeForward.read(expected).state;", arguments: ["expected": work], contentWorld: .page) as? String,
                    s == "ready" { return }
-                if state == "loading", round % 4 == 3, !asked, await page.isCaptcha() {
+                if state == "loading", page.web === web, round % 4 == 3, !asked, await page.isCaptcha() {
                     asked = true
                     let ok = await DYCaptchaPage.run(url: url, reason: "分享给好友") {
                         web.reload()

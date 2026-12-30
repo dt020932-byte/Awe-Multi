@@ -16,15 +16,15 @@ enum DYGuest {
         task = t
         await t.value
         // 没拿到就允许下次再试
-        if (await DYNativeCookies.load().map["ttwid"] ?? "").isEmpty { task = nil }
+        if (await DYNativeCookies.load().map["ttwid"] ?? "").isEmpty, task == t { task = nil }
     }
 
     private static func register() async {
+        let store = AccountSpace.shared.store.httpCookieStore
         guard (await DYNativeCookies.load().map["ttwid"] ?? "").isEmpty else { return }
         async let ttwid = fetchTTWID()
         async let webid = fetchWebID()
         let (tt, web) = await (ttwid, webid)
-        let store = WKWebsiteDataStore.default().httpCookieStore
         func put(_ name: String, _ value: String?) async {
             guard let value, !value.isEmpty, let c = HTTPCookie(properties: [
                 .name: name, .value: value, .domain: ".douyin.com", .path: "/", .secure: "TRUE",

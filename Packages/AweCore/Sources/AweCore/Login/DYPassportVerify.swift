@@ -125,7 +125,7 @@ enum DYPassportVerify {
             super.viewDidLoad()
             view.backgroundColor = .systemBackground
             let cfg = WKWebViewConfiguration()
-            cfg.websiteDataStore = .default()
+            cfg.websiteDataStore = AccountSpace.shared.store
             cfg.allowsInlineMediaPlayback = true
             cfg.mediaTypesRequiringUserActionForPlayback = .all
             cfg.userContentController.addUserScript(WKUserScript(source: DouyinBridge.composerNoMediaJS, injectionTime: .atDocumentStart, forMainFrameOnly: false))
@@ -287,7 +287,7 @@ enum DYCaptchaPage {
             super.viewDidLoad()
             view.backgroundColor = .systemBackground
             let cfg = WKWebViewConfiguration()
-            cfg.websiteDataStore = .default()
+            cfg.websiteDataStore = AccountSpace.shared.store
             cfg.allowsInlineMediaPlayback = true
             cfg.mediaTypesRequiringUserActionForPlayback = .all
             cfg.userContentController.addUserScript(WKUserScript(source: DouyinBridge.composerNoMediaJS, injectionTime: .atDocumentStart, forMainFrameOnly: false))

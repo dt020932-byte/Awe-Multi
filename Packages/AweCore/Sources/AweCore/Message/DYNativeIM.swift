@@ -119,148 +119,6 @@ struct DYIMConversation: Equatable {
     var unread: Int { max(0, badge - readBadge) }
 }
 
-struct DYIMMessage: Equatable, Identifiable {
-    let serverID: UInt64
-    let type: Int           // 7 = 普通消息（content 里 aweType 区分文字/视频卡等）
-    let sender: UInt64
-    let createdMS: UInt64
-    let content: String     // JSON 原文
-    var secSender: String = ""
-    var index: UInt64 = 0           // index_in_conversation（翻页游标）
-    var indexV2: UInt64 = 0         // index_in_conversation_v2（已读上报用）
-    var status: Int = 0             // 12 status
-    var clientID: String = ""       // ext s:client_message_id
-    var ext: [String: String] = [:]
-    /// 系统提示（SYSTEM=1 / SYSTEM_COMPAT=1006 / 服务端下发）：如「对方回复或关注你之前，只能发送一条文字消息」
-    var isSystem: Bool { type == 1 || type == 1006 || ext["a:is_server"] == "true" }
-    /// 同官方 Message.visible：服务端禁用(status=1)、特殊消息(≥50000)不显示；s:visible / s:invisible 名单按自己 uid 判断
-    func visible(to me: UInt64) -> Bool {
-        if status == 1 || type >= 50000 { return false }
-        guard me > 0 else { return true }
-        let mine = String(me)
-        if let v = ext["s:visible"], !v.isEmpty { return v.split(separator: ",").contains { $0 == mine } }
-        if let v = ext["s:invisible"], !v.isEmpty { return !v.split(separator: ",").contains { $0 == mine } }
-        return true
-    }
-    var id: String { serverID > 0 ? String(serverID) : clientID }
-    /// 列表行标识：本地「发送中」气泡和服务端回来的同一条共用 client_message_id，换成正式消息时不重建、不闪
-    var rowKey: String { clientID.isEmpty ? id : "c:" + clientID }
-    /// 本地发送状态（只在自己刚发的气泡上）：-1 发送中 / -2 没发出去 / -3 结果未确认
-    static let sending = -1, sendFailed = -2, sendUnconfirmed = -3
-    var json: [String: Any] {
-        guard let d = content.data(using: .utf8),
-              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return [:] }
-        return o
-    }
-    var text: String? { json["text"] as? String }
-
-    /// 消息内容分类（抖音 aweType）：只解析界面要画的几类，其余按「未支持」显示提示
-    enum Body: Equatable {
-        case text(String)
-        case sticker(url: URL?, width: Int, height: Int)
-        /// 私信图片：服务端存的是 AES-256-GCM 加密文件，skey 为十六进制密钥（同官方 imageDecryptor）
-        case image(url: URL?, width: Int, height: Int, skey: String)
-        case video(itemID: String, cover: URL?, title: String, author: String, width: Int, height: Int)
-        case recalled
-        case system(String)
-        case unsupported(Int)
-    }
-    var body: Body {
-        let o = json
-        let awe = (o["aweType"] as? NSNumber)?.intValue ?? 0
-        func url(_ key: String) -> URL? {
-            let d = o[key] as? [String: Any]
-            return ((d?["url_list"] as? [String])?.first).flatMap(URL.init(string:))
-        }
-        func int(_ key: String) -> Int { (o[key] as? NSNumber)?.intValue ?? 0 }
-        if isSystem {
-            // 末尾的 {{1}} 是 App 里放按钮的位置
-            let t = ((o["text"] as? String) ?? (o["tips"] as? String) ?? (o["hint_content"] as? String) ?? "")
-                .replacingOccurrences(of: #"\s*\{\{\d+\}\}"#, with: "", options: .regularExpression)
-            return .system(t.isEmpty ? "[系统消息]" : t)
-        }
-        if type == 7 || awe == 700 || awe == 0, let t = o["text"] as? String { return .text(t) }
-        switch awe {
-        case 500...599:
-            return .sticker(url: url("url"), width: int("width"), height: int("height"))
-        case 800, 801, 802, 803:
-            let id = o["itemId"] as? String ?? (o["itemId"] as? NSNumber)?.stringValue ?? ""
-            return .video(itemID: id, cover: url("cover_url") ?? url("content_thumb"),
-                          title: o["content_title"] as? String ?? "", author: o["content_name"] as? String ?? "",
-                          width: int("cover_width"), height: int("cover_height"))
-        case 11054, 11055:
-            // 团购 / 地点视频卡（LIFE_MSG_VIDEO_POI）：item_id + cover_url + description
-            let cover = o["cover_url"] as? [String: Any]
-            let id = o["item_id"] as? String ?? (o["item_id"] as? NSNumber)?.stringValue ?? ""
-            return .video(itemID: id, cover: ((cover?["url_list"] as? [String])?.first).flatMap(URL.init(string:)),
-                          title: o["description"] as? String ?? "", author: "",
-                          width: (cover?["width"] as? NSNumber)?.intValue ?? 0, height: (cover?["height"] as? NSNumber)?.intValue ?? 0)
-        case 2702, 2701, 2703, 2704:
-            let r = o["resource_url"] as? [String: Any] ?? [:]
-            let list = (r["origin_url_list"] as? [String]) ?? (r["large_url_list"] as? [String]) ?? (r["medium_url_list"] as? [String]) ?? (r["url_list"] as? [String]) ?? []
-            let w = int("cover_width") > 0 ? int("cover_width") : (r["width"] as? NSNumber)?.intValue ?? 0
-            let h = int("cover_height") > 0 ? int("cover_height") : (r["height"] as? NSNumber)?.intValue ?? 0
-            return .image(url: list.first.flatMap(URL.init(string:)), width: w, height: h, skey: r["skey"] as? String ?? "")
-        case 10500:
-            let id = o["itemId"] as? String ?? (o["itemId"] as? NSNumber)?.stringValue ?? ""
-            let comment = o["comment"] as? String ?? ""
-            return .video(itemID: id, cover: url("cover_url") ?? url("content_thumb"),
-                          title: comment.isEmpty ? (o["aweme_title"] as? String ?? "") : "评论：" + comment,
-                          author: o["comment_user_name"] as? String ?? "", width: 9, height: 16)
-        case 100140:
-            let template = ((o["locale_resources"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
-            func names(_ key: String) -> String {
-                ((o[key] as? [[String: Any]]) ?? []).compactMap { $0["nickname"] as? String }.joined(separator: "、")
-            }
-            guard !template.isEmpty else { return .system("[群通知]") }
-            return .system(template.replacingOccurrences(of: "{0}", with: names("active_users"))
-                .replacingOccurrences(of: "{1}", with: names("passive_users")))
-        default:
-            if type == 15, let hello = o["hello_text"] as? String { return .system("[打招呼] " + hello) }
-            if type == 15, let hint = o["hint_text"] as? String, !hint.isEmpty { return .system(hint) }
-            if let id = o["itemId"] as? String ?? (o["itemId"] as? NSNumber)?.stringValue, !id.isEmpty,
-               o["content_title"] != nil || o["cover_url"] != nil {
-                return .video(itemID: id, cover: url("cover_url") ?? url("content_thumb"),
-                              title: o["content_title"] as? String ?? "", author: o["content_name"] as? String ?? "",
-                              width: int("cover_width"), height: int("cover_height"))
-            }
-            if o["room_id"] != nil {
-                let owner = o["room_owner_name"] as? String ?? ""
-                let title = o["push_detail"] as? String ?? ""
-                return .system("[直播] " + ([owner, title].filter { !$0.isEmpty }.joined(separator: "：")))
-            }
-            if let d = (o["description"] as? String) ?? (o["push_detail"] as? String), !d.isEmpty { return .system(d) }
-            if let t = o["text"] as? String, !t.isEmpty { return .text(t) }
-            if let tip = (o["tips"] as? String) ?? (o["hint_content"] as? String), !tip.isEmpty { return .system(tip) }
-            return .unsupported(awe)
-        }
-    }
-    /// 分享卡片里带的作者标识：作品被作者隐藏、详情拿不到时，仍可用它打开作者主页
-    var sharedAuthorIDs: (sec: String, uid: String) {
-        let o = json
-        func str(_ keys: [String]) -> String {
-            for k in keys {
-                if let v = o[k] as? String, !v.isEmpty { return v }
-                if let v = (o[k] as? NSNumber)?.stringValue, !v.isEmpty, v != "0" { return v }
-            }
-            return ""
-        }
-        return (str(["sec_uid", "secUid", "sec_user_id", "author_sec_uid"]), str(["uid", "user_id", "author_id", "author_user_id"]))
-    }
-    /// 会话列表里的一行预览
-    var preview: String {
-        switch body {
-        case .text(let t): t
-        case .sticker: "[表情]"
-        case .image: "[图片]"
-        case .video(_, _, let title, _, _, _): title.isEmpty ? "[视频]" : "[视频] " + title
-        case .recalled: "[已撤回]"
-        case .system(let t): t
-        case .unsupported: "[消息]"
-        }
-    }
-}
-
 /// 抖音用户（私信头像 / 昵称）
 struct DYIMUser: Codable, Equatable {
     let uid: String
@@ -270,25 +128,6 @@ struct DYIMUser: Codable, Equatable {
     /// 我是否关注对方（0 未关注 / 1 已关注 / 2 互关…）、对方是否关注我；同官方私信页 usersInfoStore 的字段。nil = 接口没给
     var follow: Int? = nil
     var follower: Int? = nil
-}
-
-/// 一条已发出消息在服务端的可见状态。回执只说明「服务端收下了」，不代表对方能看到。
-enum DYIMDelivery: String {
-    /// 服务端有我这条，且对方可见（status 正常 + 不在 s:invisible 名单里）
-    case delivered
-    /// 服务端有我这条，但对方看不到（审核中 / status=1 / s:visible 只列了自己）
-    case held
-    /// 服务端查不到我这条（回执是假的，或消息被丢弃）
-    case missing
-}
-
-/// 发送前的聊天记录基线。
-/// 回读核对时必须把「发送前就已经存在的消息」排除掉，否则正文相同的旧消息（例如昨天/今天早些时候
-/// 也发过「打个卡」）会被当成这一次发送成功的证据——这正是「界面显示成功、对方其实没收到」的来源之一。
-struct DYIMMessageBaseline {
-    let serverIDs: Set<UInt64>
-    let clientIDs: Set<String>
-    static let empty = DYIMMessageBaseline(serverIDs: [], clientIDs: [])
 }
 
 enum DYIMError: LocalizedError {
@@ -385,6 +224,9 @@ final class DYNativeIM {
     func resetForAccountChange() {
         selfUID = 0
         conversations = [:]
+        userCache = [:]
+        followFresh = []
+        userCacheLoaded = false
         identityCache = nil
     }
     /// 在隐藏网页（www.douyin.com）里发一个 XHR：网页安全 SDK 会像官方页面一样自动补票据签名、a_bogus、msToken。
@@ -438,6 +280,7 @@ final class DYNativeIM {
 
     /// 身份令牌（经网页 SDK 签名）
     func identityTokenViaPage(force: Bool = false) async throws -> (token: String, deviceID: String) {
+        let generation = AweClient.shared.generation
         if !force, let c = identityCache, Date().timeIntervalSince(c.at) < 240 { return (c.token, c.deviceID) }
         let trace = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(8))
         let pairs: [(String, String)] = [
@@ -447,6 +290,7 @@ final class DYNativeIM {
         ]
         // passport 接口的 msToken / a_bogus / csrf / trace 头是 passport SDK 自己加的（不经 XHR 钩子），这里照官方补齐
         let ck = await DYNativeCookies.load()
+        guard generation == AweClient.shared.generation else { throw CancellationError() }
         var q = pairs
         if let ms = ck.map["msToken"], !ms.isEmpty { q.append(("msToken", ms)) }
         let qs = DYNative.query(q)
@@ -456,6 +300,7 @@ final class DYNativeIM {
         if let csrf = ck.map["passport_csrf_token"] ?? ck.map["passport_csrf_token_default"], !csrf.isEmpty { extra["x-tt-passport-csrf-token"] = csrf }
         let (http, data, names) = try await pageXHR(DYNative.host + "/passport/safe/get_identity_security_token/?" + full,
                                                    method: "GET", body: nil, accept: "application/json, text/javascript", extra: extra)
+        guard generation == AweClient.shared.generation else { throw CancellationError() }
         let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         let dd = o?["data"] as? [String: Any]
         let token = dd?["identity_security_token"] as? String ?? ""
@@ -481,7 +326,9 @@ final class DYNativeIM {
         let url = Self.host + Self.paths[cmd]!
         let body = envelope(cmd, payload, identity: identity)
         let t0 = Date()
+        let generation = AweClient.shared.generation
         let (http, data, names) = try await pageXHR(url, method: "POST", body: body, accept: "application/x-protobuf", extra: Self.officialGuardHeaders)
+        guard generation == AweClient.shared.generation else { throw CancellationError() }
         DYLiveModel.log("DDNATIVEIM cmd=\(cmd.rawValue) via=page http=\(http) bytes=\(data.count) ms=\(Int(Date().timeIntervalSince(t0) * 1000)) sdkHeaders=\(names.filter { $0.hasPrefix("bd-") || $0.hasPrefix("x-") }.joined(separator: ","))")
         if data.count <= 64 { DYLiveModel.log("DDNATIVEIM cmd=\(cmd.rawValue) resp hex=\(data.map { String(format: "%02x", $0) }.joined()) shape=\(DYPB.shape(data))") }
         if http == 200, Self.isKickDecision(data) { throw DYIMError.sessionKicked }
@@ -499,7 +346,9 @@ final class DYNativeIM {
 
     /// 发一条命令。网络错误原样抛出（调用方据此区分「肯定没发」和「可能发了」）。
     private func call(_ cmd: Cmd, _ payload: Data, identity: (token: String, deviceID: String)? = nil, retried: Bool = false) async throws -> DYPB.Fields {
+        let generation = AweClient.shared.generation
         let ck = await DYNativeCookies.load()
+        guard generation == AweClient.shared.generation else { throw CancellationError() }
         guard !(ck.map["sessionid"] ?? "").isEmpty else { throw DYIMError.noLogin }
         var r = URLRequest(url: URL(string: Self.host + Self.paths[cmd]!)!)
         for (k, v) in ["Accept": "application/x-protobuf", "Content-Type": "application/x-protobuf",
@@ -509,6 +358,7 @@ final class DYNativeIM {
         r.httpBody = envelope(cmd, payload, identity: identity)
         let t0 = Date()
         let (data, resp) = try await DYNative.session.data(for: r)
+        guard generation == AweClient.shared.generation else { throw CancellationError() }
         let http = (resp as? HTTPURLResponse)?.statusCode ?? -1
         guard http == 200, let top = DYPB.decode(data) else {
             DYLiveModel.log("DDNATIVEIM cmd=\(cmd.rawValue) http=\(http) undecodable bytes=\(data.count) ctype=\((resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? "-")")
@@ -526,6 +376,7 @@ final class DYNativeIM {
                 DYNativeCookies.invalidate()
                 if !retried {
                     let fresh = await DYNativeCookies.load(maxAge: 0)
+                    guard generation == AweClient.shared.generation else { throw CancellationError() }
                     if !(fresh.map["sessionid"] ?? "").isEmpty, fresh.map["sessionid"] != old {
                         DYLiveModel.log("DDNATIVEIM cmd=\(cmd.rawValue) session 过期，换新 cookie 重试")
                         return try await call(cmd, payload, identity: identity, retried: true)
@@ -597,6 +448,7 @@ final class DYNativeIM {
 
     /// 全部会话（分页同步，最多 maxPages 页）
     func loadConversations(maxPages: Int = 20) async throws -> [DYIMConversation] {
+        let generation = AweClient.shared.generation
         var out: [DYIMConversation] = [], seen = Set<String>()
         var cursor: UInt64 = 0
         for page in 0..<maxPages {
@@ -614,6 +466,7 @@ final class DYNativeIM {
                     return (c, (entry[2] ?? []).compactMap { $0.data.flatMap(Self.message) })
                 }
             }.value
+            guard generation == AweClient.shared.generation else { throw CancellationError() }
             for item in decoded {
                 var c = item.0
                 guard seen.insert(c.id).inserted else { continue }
@@ -688,6 +541,7 @@ final class DYNativeIM {
     /// people: (uid, sec_uid)；返回 uid → 用户
     func users(_ people: [(uid: UInt64, sec: String)], bridge: DouyinBridge, refresh: Bool = false) async -> [String: DYIMUser] {
         loadUserCache()
+        let generation = AweClient.shared.generation
         var secOf: [String: String] = [:]
         for p in people where p.uid > 0 && !p.sec.isEmpty { secOf[String(p.uid)] = p.sec }
         // 缺资料、或旧缓存里没有关注关系的都重查（关注关系每次启动重查一次）
@@ -695,7 +549,9 @@ final class DYNativeIM {
         var changed = false
         for chunk in stride(from: 0, to: missing.count, by: 20).map({ Array(missing[$0..<min($0 + 20, missing.count)]) }) {
             do {
+                guard generation == AweClient.shared.generation else { return [:] }
                 let got = try await bridge.imUserInfo(secs: chunk)
+                guard generation == AweClient.shared.generation else { return [:] }
                 for u in got {
                     let uid = u.uid.isEmpty ? secOf.first(where: { $0.value == u.sec })?.key ?? "" : u.uid
                     guard !uid.isEmpty else { continue }
@@ -720,59 +576,6 @@ final class DYNativeIM {
         }
         conversations[c.id] = fresh
         return fresh
-    }
-
-    /// 发出后核对「对方是否看得到」：
-    /// - 按 client_message_id 精确找（正文相同不算，免得把今天早些时候那条当成这次的成功）
-    /// - status=1（服务端禁用）、peer 不在 s:visible 名单里 → held，不能报成功
-    func deliveryState(_ c: DYIMConversation, clientID: String, text: String, since: UInt64,
-                       baseline: DYIMMessageBaseline = .empty, attempts: Int = 3) async -> DYIMDelivery {
-        var sawHeld = false
-        var lastSeen = "rows=-"
-        for attempt in 0..<max(1, attempts) {
-            if attempt > 0 { try? await Task.sleep(nanoseconds: 800_000_000) }
-            guard let rows = try? await recentMessages(c, limit: 30) else { continue }
-            lastSeen = "rows=\(rows.count) mineNew=\(rows.filter { $0.sender == selfUID && !baseline.serverIDs.contains($0.serverID) }.count)"
-            let mine = rows.filter { $0.sender == selfUID && selfUID > 0 && !baseline.serverIDs.contains($0.serverID) }
-            let fresh = mine.filter { $0.createdMS + 1500 >= since && !baseline.clientIDs.contains($0.clientID) && !$0.isSystem }
-            // 网页输入框代发时文字可能被网页改写（表情转成 [火] 之类），按文字对不上；
-            // 发送前后只多出**唯一一条**我方新消息时，就认它（基线已排除发送前就有的）
-            let hit = mine.first { $0.clientID == clientID && !clientID.isEmpty }
-                ?? fresh.filter { $0.text == text }.max(by: { $0.createdMS < $1.createdMS })
-                ?? (fresh.count == 1 ? fresh.first : nil)
-            guard let m = hit else { continue }
-            // 服务端只回了 id、消息体还查不到：先按「未确认」继续等
-            guard m.serverID > 0 else { sawHeld = true; continue }
-            // 任何非 0 status 都不是正常消息（1 = 服务端禁用/审核中）
-            guard m.status == 0 else {
-                sawHeld = true
-                DYLiveModel.log("DDNATIVEIM delivery held status=\(m.status) server=\(m.serverID > 0)")
-                continue
-            }
-            // 群聊没有单个 peer：服务端 status=0 就表示进了群消息流，所有群成员可见。
-            if c.type == 2 {
-                DYLiveModel.log("DDNATIVEIM delivery group server=\(m.serverID) status=0")
-                return .delivered
-            }
-            // 对方 uid 解析不出来时不许兜底报成功（2.2.0 的 `if peer > 0` 就是这样放过假成功的）：
-            // 宁可判「未确认」交给退避重试，也不在本地先标成功。
-            let peer = c.peerUID > 0 ? c.peerUID : peer(of: c.id)
-            guard peer > 0 else {
-                sawHeld = true
-                DYLiveModel.log("DDNATIVEIM delivery unconfirmed no-peer conv=\(c.id.suffix(6)) server=\(m.serverID > 0)")
-                continue
-            }
-            if !m.visible(to: peer) {
-                sawHeld = true
-                DYLiveModel.log("DDNATIVEIM delivery held invisible-to-peer visible=\(m.ext["s:visible"] ?? "-") invisible=\(m.ext["s:invisible"] ?? "-")")
-                continue
-            }
-            // 留证据：真机导出的诊断里能直接看到回读到的 s:visible 名单
-            DYLiveModel.log("DDNATIVEIM delivery delivered server=\(m.serverID) peer=\(peer) visible=\(m.ext["s:visible"] ?? "-") status=0")
-            return .delivered
-        }
-        if !sawHeld { DYLiveModel.log("DDNATIVEIM delivery missing conv=\(c.id.suffix(6)) \(lastSeen)") }
-        return sawHeld ? .held : .missing
     }
 
     /// 删除会话（官方私信页 MarkConversationDelete：cmd 603 / v1/conversation/delete，

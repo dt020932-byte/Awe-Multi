@@ -61,7 +61,9 @@ final class DYCookieJar {
     }
 
     func pullFromWebKit(tag: String) async {
-        let all = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
+        let store = AccountSpace.shared.store
+        let all = await store.httpCookieStore.allCookies()
+        guard store === AccountSpace.shared.store else { return }
         var web: [String: String] = [:]
         for c in all where c.domain == "www.douyin.com" { web[c.name] = c.value }
         for c in all where c.domain == ".douyin.com" || c.domain == "douyin.com" { web[c.name] = c.value }
@@ -80,7 +82,7 @@ final class DYCookieJar {
     }
 
     func pushToWebKit() async {
-        let store = WKWebsiteDataStore.default().httpCookieStore
+        let store = AccountSpace.shared.store.httpCookieStore
         for (name, value) in cookies where !name.hasPrefix("__dd_") {
             let c = HTTPCookie(properties: [
                 .name: name, .value: value, .domain: ".douyin.com", .path: "/",

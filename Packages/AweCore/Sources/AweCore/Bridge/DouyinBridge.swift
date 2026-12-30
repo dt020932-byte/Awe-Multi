@@ -2,7 +2,7 @@
 // 抖多：抖音第三方客户端。数据走抖音网页端接口，界面 / 播放全原生。
 // - 一个看不见的 WKWebView（电脑版 UA）挂在抖音页面上，只当「签名代理」：在页面里发 XHR，
 //   抖音自己的安全 SDK 自动补 a_bogus 等签名，签名算法跟着官方更新走，我们不用逆向。
-// - 登录态与「网页版」共用 WKWebsiteDataStore.default()，在网页版登录后原生模式即带账号。
+// - 登录态与「网页版」共用 AccountSpace.shared.store，在网页版登录后原生模式即带账号。
 // - 推荐流：GET /aweme/v1/web/tab/feed/（网页首页「推荐」竖屏流，不用精选 module/feed）；
 //   播放用 /aweme/v1/play/ 链接（302 到 CDN mp4，不需要 cookie，系统播放器直接播）。
 // - 评论：GET /aweme/v1/web/comment/list/。
@@ -416,7 +416,7 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
 
     private static func makeWeb() -> WKWebView {
         let cfg = WKWebViewConfiguration()
-        cfg.websiteDataStore = .default()
+        cfg.websiteDataStore = AccountSpace.shared.store
         // 隐藏签名页只要接口，不要视频：⚠️ 不能设 allowsInlineMediaPlayback=false——
         // 抖音页自动播放时会弹系统全屏播放器盖住整个原生界面。改成允许内联 + 脚本禁掉所有媒体播放
         cfg.mediaTypesRequiringUserActionForPlayback = .all
@@ -441,8 +441,13 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
         ready = false
         pageFailCount = 0
         markSignPending()
-        webIfLoaded?.load(URLRequest(url: startURL))
+        releaseReadyWaiters()
+        webIfLoaded?.navigationDelegate = nil
+        webIfLoaded?.stopLoading()
+        webIfLoaded?.removeFromSuperview()
+        webIfLoaded = nil
         liveContext?.reload()
+        liveContext = nil
     }
 
     /// 直播专区请求在 live.douyin.com 的网页 SDK 中发出，共享真实登录态，避免跨域签名/请求被拒。
@@ -690,6 +695,7 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
 
     /// 在抖音页面里发请求（页面 SDK 自动签名），JS 端把大 JSON 裁成精简结构再回传
     func call(_ body: String, args: [String: Any], attempts: Int = 3) async throws -> Data {
+        let account = AccountSpace.shared.store
         let isWrite = DYNativeJS.isWrite(body)
         let hasNativeTicket = DYNativeTicket.hasTicket
         // 读脚本和原生登录的写脚本优先在原生引擎里跑；原生票据写失败时绝不回落到 Safari 网页，防止双端环境混用伤登录态
@@ -698,6 +704,7 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
             if let s = await DYNativeJS.shared.run(prelude: Self.requestJS, body: body, args: args, name: name),
                let d = s.data(using: .utf8) {
                 let blocked = await MainActor.run { DYNative.lastReadCaptcha.map { $0.at >= started } ?? false }
+                guard account === AccountSpace.shared.store else { throw CancellationError() }
                 if !blocked || DYNative.nativeOnly || (isWrite && hasNativeTicket) { return d }
                 DYLiveModel.log("DDNATIVEJS captcha-fallback name=\(name) → page")
             } else if DYNative.nativeOnly || (isWrite && hasNativeTicket) {
@@ -712,13 +719,16 @@ final class DouyinBridge: NSObject, ObservableObject, WKNavigationDelegate {
         }
         var lastErr: Error = DYError.notReady
         for attempt in 0..<attempts {
+            guard account === AccountSpace.shared.store else { throw CancellationError() }
             let revived = revivePageIfDead()
             if revived || attempt == 0 { await waitReady() }
             // 刚重开的页面等安全 SDK 接管后再发，否则请求不带签名
             if revived { await waitWriteHooks(seconds: 6) }
+            guard account === AccountSpace.shared.store else { throw CancellationError() }
             do {
                 // 大响应（如消息列表 ~150KB）冷网络下求值慢，失败时记录真实错误码便于定位
                 let r = try await web.callAsyncJavaScript(Self.requestJS + body, arguments: args, contentWorld: .page)
+                guard account === AccountSpace.shared.store else { throw CancellationError() }
                 guard let s = r as? String, let d = s.data(using: .utf8) else { throw DYError.bad("返回为空") }
                 return d
             } catch {

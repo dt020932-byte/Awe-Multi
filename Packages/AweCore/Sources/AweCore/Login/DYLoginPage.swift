@@ -5,8 +5,8 @@ import Combine
 
 /// 登录态只看共享 cookie 里有没有 sessionid：不依赖签名页有没有加载好
 enum DYLoginState {
-    @MainActor static func sessionValue() async -> String? {
-        let cookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
+    @MainActor static func sessionValue(in store: WKWebsiteDataStore? = nil) async -> String? {
+        let cookies = await (store ?? AccountSpace.shared.store).httpCookieStore.allCookies()
         return cookies.first { $0.name == "sessionid" && $0.domain.hasSuffix("douyin.com") && !$0.value.isEmpty }?.value
     }
     @MainActor static func hasSession() async -> Bool { await sessionValue() != nil }
@@ -38,11 +38,10 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
     @Published var needsWeb = false
 
     private var loginClickedAt: Date?
-    /// 打开登录页时已有的 sessionid。抖音那边过期的旧 cookie 不会自己消失——
-    /// 只看「有没有」会把它当成已登录、登录页一打开就自己关掉。
-    /// 所以只认「换了一个新的 sessionid」才是这次登录成功。
-    private var baseline: String??
-
+    // 直到官方登录完成才切换，取消时当前账号完全不受影响。
+    private let accountID = UUID()
+    private var cancelled = false
+    private let observer = CookieWatch()
     let web: WKWebView
     private var poll: Timer?
     private var ready = false
@@ -51,19 +50,15 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
 
     override init() {
         let cfg = WKWebViewConfiguration()
-        cfg.websiteDataStore = .default()   // 跟签名页 / 网页版共用登录态
+        cfg.websiteDataStore = AccountSpace.dataStore(accountID)
         DYTrustLogin.install(in: cfg)       // 登录成功后的「是否保存登录信息？」默认点「保存」
         web = WKWebView(frame: CGRect(x: 0, y: 0, width: 420, height: 760), configuration: cfg)
         web.customUserAgent = DouyinWeb.userAgent
         super.init()
         web.navigationDelegate = self
         // cookie 一变就去看，不等下一次轮询
-        CookieWatch.shared.page = self
-        Task { @MainActor in
-            let v = await DYLoginState.sessionValue()
-            self.baseline = .some(v)
-            DYLiveModel.log("DDAPPLOGIN baseline sessionid=\(v == nil ? "none" : "old")")
-        }
+        observer.page = self
+        cfg.websiteDataStore.httpCookieStore.add(observer)
         web.load(URLRequest(url: Self.url))
         poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
@@ -72,14 +67,18 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
 
     deinit { poll?.invalidate() }
 
-    /// WebKit 不持有观察者，用一个常驻的来转，登录页随时可以走
+    func cancel() {
+        guard !loggedIn, !cancelled else { return }
+        cancelled = true
+        web.configuration.websiteDataStore.httpCookieStore.remove(observer)
+        observer.page = nil
+        poll?.invalidate()
+        web.stopLoading()
+        AccountSpace.shared.discard(accountID)
+    }
+
     private final class CookieWatch: NSObject, WKHTTPCookieStoreObserver {
-        static let shared = CookieWatch()
         weak var page: DYLoginPage?
-        override init() {
-            super.init()
-            WKWebsiteDataStore.default().httpCookieStore.add(self)
-        }
         func cookiesDidChange(in store: WKHTTPCookieStore) {
             Task { @MainActor [weak page] in
                 guard let page, !page.loggedIn, await page.hasNewSession() else { return }
@@ -258,7 +257,7 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
     /// 轮询和网页跳转会同时触发确认：同一时间只跑一份（以前两份并发，日志里确认/保存各记两遍）
     private var confirming = false
     private func confirmLogin() async {
-        guard !loggedIn, !savingTrust, !confirming else { return }
+        guard !cancelled, !loggedIn, !savingTrust, !confirming else { return }
         confirming = true
         defer { confirming = false }
         var ok = await hasNewSession()
@@ -266,7 +265,7 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
         if !ok, web.url?.path.hasPrefix("/login_page") != true {
             for _ in 0..<3 where !ok { try? await Task.sleep(for: .seconds(1)); ok = await hasNewSession() }
         }
-        guard !loggedIn else { return }
+        guard !cancelled, !loggedIn else { return }
         DYLiveModel.log("DDAPPLOGIN confirm newSession=\(ok) path=\(web.url?.path ?? "-")")
         if ok {
             poll?.invalidate()
@@ -274,13 +273,6 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
             if scan != .none { scan = .confirmed }
             // sessionid 先到，其余 cookie 跟着跳转一起到，稍等一下网页跳走
             for _ in 0..<8 where web.url?.path.hasPrefix("/login_page") == true { try? await Task.sleep(for: .milliseconds(200)) }
-            // 网页登录成功：之前原生扫码留下的会话必须作废，后续请求才会按这次网页登录的 cookie / 签名走。
-            // ⚠️ 原生扫码成功也会把 cookie 灌进网页（pushToWebKit），这里的隐藏登录页随即看到「新 sessionid」——
-            // 那是原生会话本身，不能删：sessionid 跟罐里的一致就跳过
-            let web = await DYLoginState.sessionValue()
-            if web == nil || web != DYCookieJar.shared.value("sessionid") {
-                DYCookieJar.dropNativeSession(reason: "web-login")
-            }
             await finish()
         }
         else if web.url?.path.hasPrefix("/login_page") != true {
@@ -299,11 +291,12 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
         savingTrust = true
         let clicked = await DYTrustLogin.waitClicked(in: web, seconds: 7)
         DYLiveModel.log("DDTRUST login-page clicked=\(clicked) path=\(web.url?.path ?? "-")")
+        guard !cancelled else { return }
         savingTrust = false
         busy = false
+        web.configuration.websiteDataStore.httpCookieStore.remove(observer)
         loggedIn = true
-        DYNativeCookies.invalidate()
-        NotificationCenter.default.post(name: .aweSessionChanged, object: nil)
+        await AweClient.shared.acceptLogin(accountID, store: web.configuration.websiteDataStore)
     }
 
     #if DEBUG
@@ -324,9 +317,8 @@ final class DYLoginPage: NSObject, ObservableObject, WKNavigationDelegate {
     #endif
 
     private func hasNewSession() async -> Bool {
-        let now = await DYLoginState.sessionValue()
-        guard case .some(let base) = baseline else { return false }   // 还没记下打开时的值
-        return now != nil && now != base
+        let value = await DYLoginState.sessionValue(in: web.configuration.websiteDataStore)
+        return !cancelled && value != nil
     }
 
     private func run(_ js: String, tag: String = "") {

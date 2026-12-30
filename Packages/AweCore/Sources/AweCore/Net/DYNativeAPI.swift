@@ -144,7 +144,9 @@ enum DYNativeCookies {
             return (DYCookieJar.shared.header, DYCookieJar.shared.cookies)
         }
         if let c = cached, Date().timeIntervalSince(c.at) < maxAge { return (c.header, c.map) }
-        let all = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
+        let store = AccountSpace.shared.store
+        let all = await store.httpCookieStore.allCookies()
+        guard store === AccountSpace.shared.store else { return ("", [:]) }
         var map: [String: String] = [:]
         // www 与 .douyin.com 同名时以 .douyin.com 为准（登录态写在根域）
         for c in all where c.domain == "www.douyin.com" { map[c.name] = c.value }

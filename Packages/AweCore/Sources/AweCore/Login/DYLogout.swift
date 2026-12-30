@@ -26,7 +26,7 @@ enum DYLogout {
 
     /// 网页和原生请求各带一份 cookie，平时是同一次登录；不是同一次就两次都退
     private static func logins() async -> [String] {
-        let web = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
+        let web = await AccountSpace.shared.store.httpCookieStore.allCookies()
             .filter { ["www.douyin.com", ".www.douyin.com", "douyin.com", ".douyin.com"].contains($0.domain) && !$0.value.isEmpty }
         var out: [String] = [], seen = Set<String>()
         if let id = web.first(where: { $0.name == "sessionid" })?.value, seen.insert(id).inserted {

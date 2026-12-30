@@ -46,35 +46,83 @@ public final class AweClient {
 
     // MARK: 账号
 
+    public var accounts: [SavedAccount] { AccountSpace.shared.book.accounts }
+    public var currentAccountID: UUID { AccountSpace.shared.book.active }
+    public private(set) var changingAccount = false
+
+    public func switchAccount(to id: UUID) async throws {
+        guard !changingAccount, session != .unknown else { throw AweError.failed("账号正在切换") }
+        guard id != currentAccountID, accounts.contains(where: { $0.id == id }) else { return }
+        await acceptLogin(id, store: AccountSpace.dataStore(id))
+        if session == .guest { throw AweError.needsLogin }
+    }
+
+    public func removeAccount(_ id: UUID) {
+        guard !changingAccount, accounts.contains(where: { $0.id == id }) else { return }
+        AccountSpace.shared.discard(id)
+    }
+
+    func acceptLogin(_ id: UUID, store: WKWebsiteDataStore) async {
+        guard !changingAccount else { return }
+        changingAccount = true
+        defer { changingAccount = false }
+        let keeper = SessionKeeper.shared
+        if session == .signedIn { await keeper.save() }
+        keeper.detach()
+        keeper.isOurs = false
+        DYCookieJar.dropNativeSession(reason: "account-change")
+        resetSession()
+        AccountSpace.shared.activate(id, store: store)
+        await keeper.observeCurrentAccount()
+        await keeper.save()
+        await refreshSession()
+    }
+
     private func refreshSession() async {
         #if DEBUG
         if DebugInbox.isOn { session = .signedIn; return }
         #endif
-        session = await DYNativeCookies.loggedIn() ? .signedIn : .guest
-        if session == .signedIn {
-            // 上次的资料先顶上，打开自己的主页不用干等
+        let epoch = generation
+        let signedIn = await DYNativeCookies.loggedIn()
+        guard epoch == generation else { return }
+        session = signedIn ? .signedIn : .guest
+        if signedIn {
+            AccountSpace.shared.book.register(currentAccountID)
             if me == nil, let d = UserDefaults.standard.data(forKey: Self.meKey), let u = try? JSONDecoder().decode(DYUser.self, from: d) { show(u) }
             await loadMe()
-        } else { me = nil }
+        } else {
+            me = nil
+            AccountSpace.shared.book.remove(currentAccountID)
+        }
     }
 
-    private func sessionChanged() async {
+    private func resetSession() {
+        generation += 1
+        session = .unknown
+        loginChecked = (.distantPast, true)
+        lastReported = nil
         DYNativeCookies.invalidate()
+        DYTicketStore.invalidate()
+        DYGuest.reset()
         bridge.reload()
         Resume.clear()
         Inbox.shared.reset()
         me = nil
         UserDefaults.standard.removeObject(forKey: Self.meKey)
-        session = await DYNativeCookies.loggedIn() ? .signedIn : .guest
-        generation += 1
-        if session == .signedIn { await loadMe() }
+    }
+
+    private func sessionChanged() async {
+        resetSession()
+        await refreshSession()
     }
 
     /// 原生接口报「未登录」时核对一次：资料还读得到就是登录还在，只是这一下被拦或会话刚转。20 秒内不重复问
     @ObservationIgnored private var loginChecked = (at: Date.distantPast, ok: true)
     public func stillSignedIn() async -> Bool {
         if Date.now.timeIntervalSince(loginChecked.at) < 20 { return loginChecked.ok }
+        let epoch = generation
         let ok = (try? await bridge.selfProfile()) != nil
+        guard epoch == generation else { return false }
         loginChecked = (.now, ok)
         return ok
     }
@@ -87,7 +135,11 @@ public final class AweClient {
     }
 
     public func loadMe() async {
-        guard let u = try? await bridge.selfProfile() else { return }
+        let epoch = generation, id = currentAccountID
+        guard session == .signedIn, let u = try? await bridge.selfProfile(), epoch == generation else { return }
+        if let old = AccountSpace.shared.book.identify(id, secUID: u.secUid, name: u.name, avatar: u.avatar.flatMap(URL.init(string:))) {
+            AccountSpace.shared.discard(old)
+        }
         show(u)
         UserDefaults.standard.set(try? JSONEncoder().encode(u), forKey: Self.meKey)
         // 把自己的 uid 交给私信，免得它还没从响应里学到时，自己发的消息被判成对方的
@@ -129,22 +181,20 @@ public final class AweClient {
 
     /// 先让抖音作废这次登录，确认了再清本机。没确认就抛错，本机的不动。localOnly 是只清本机
     public func signOut(localOnly: Bool = false) async throws {
+        guard !changingAccount else { throw AweError.failed("账号正在切换") }
+        changingAccount = true
+        defer { changingAccount = false }
         SessionKeeper.shared.isOurs = true
-        // cookie 变化的通知晚一点才到
-        defer { Task { try? await Task.sleep(for: .seconds(2)); SessionKeeper.shared.isOurs = false } }
+        defer { SessionKeeper.shared.isOurs = false }
         if !localOnly { try await DYLogout.revoke() }
         SessionKeeper.shared.forget()
         DYCookieJar.dropNativeSession(reason: "sign-out")
-        let store = WKWebsiteDataStore.default()
-        func ours(_ domain: String) -> Bool {
-            let d = domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            return ["douyin.com", "iesdouyin.com", "amemv.com", "snssdk.com"].contains { d == $0 || d.hasSuffix("." + $0) }
-        }
-        for c in await store.httpCookieStore.allCookies() where ours(c.domain) { await store.httpCookieStore.deleteCookie(c) }
-        let types: Set<String> = [WKWebsiteDataTypeLocalStorage, WKWebsiteDataTypeSessionStorage, WKWebsiteDataTypeIndexedDBDatabases]
-        await store.removeData(ofTypes: types, for: await store.dataRecords(ofTypes: types).filter { ours($0.displayName) })
-        DYGuest.reset()
-        await sessionChanged()
+        let store = AccountSpace.shared.store
+        resetSession()
+        await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        DYNativeCookies.invalidate()
+        AccountSpace.shared.book.remove(currentAccountID)
+        session = .guest
     }
 
     // MARK: 信息流

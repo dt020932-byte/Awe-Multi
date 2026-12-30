@@ -104,6 +104,7 @@ enum DYTicketStore {
         }
         let js = "[localStorage.getItem('security-sdk/s_sdk_sign_data_key/web_protect'), localStorage.getItem('security-sdk/s_sdk_crypt_sdk')]"
         let r = try? await web.evaluateJavaScript(js) as? [Any]
+        guard web.configuration.websiteDataStore.identifier == AccountSpace.shared.store.identifier else { return nil }
         let wp = r?.first as? String
         let cs = (r?.count ?? 0) > 1 ? r?[1] as? String : nil
         let b = DYTicketGuard.bundle(webProtect: wp, cryptSDK: cs)

@@ -146,7 +146,9 @@ extension DouyinBridge {
 
     func selfSecUid() async throws -> String {
         if let s = selfSecCache { return s }
+        let store = AccountSpace.shared.store
         let u = try await selfProfile()
+        guard store === AccountSpace.shared.store else { throw CancellationError() }
         selfSecCache = u.secUid
         return u.secUid
     }
