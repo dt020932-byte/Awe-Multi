@@ -18,6 +18,7 @@ private struct AvoidsCamera: ViewModifier {
     }
 
     nonisolated private static func measure(_ geo: GeometryProxy) -> Gap {
+#if compiler(>=6.4)
         guard #available(iOS 27.1, *) else { return Gap() }
         let box = CGRect(origin: .zero, size: geo.size)
         var gap = Gap()
@@ -27,5 +28,8 @@ private struct AvoidsCamera: ViewModifier {
             if f.midX > box.midX { gap.right = max(gap.right, box.maxX - f.minX + 8) } else { gap.left = max(gap.left, f.maxX - box.minX + 8) }
         }
         return gap
+#else
+        return Gap()
+#endif
     }
 }

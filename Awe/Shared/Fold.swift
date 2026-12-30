@@ -12,6 +12,7 @@ struct Fold: Equatable {
 extension GeometryProxy {
     /// 没有折痕、完全展开、合上时都是空
     var fold: Fold? {
+#if compiler(>=6.4)
         guard #available(iOS 27.1, *) else { return nil }
         let safe = safeAreaInsets
         let box = CGSize(width: size.width + safe.leading + safe.trailing, height: size.height + safe.top + safe.bottom)
@@ -22,5 +23,8 @@ extension GeometryProxy {
         // 两块都得够用，太偏的折痕不分
         let parts = fold.isTabletop ? [fold.first.height, fold.second.height] : [fold.first.width, fold.second.width]
         return parts.allSatisfy { $0 > 240 } ? fold : nil
+#else
+        return nil
+#endif
     }
 }

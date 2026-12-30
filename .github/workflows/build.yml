@@ -17,14 +17,13 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
-  XCODE: "27.2"
+  XCODE: "26.6"
   XCODEGEN: "2.49.1"
   XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
 
 jobs:
   build:
-    # 用到了 iOS 27.1 的接口，只有这个镜像编得了
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
