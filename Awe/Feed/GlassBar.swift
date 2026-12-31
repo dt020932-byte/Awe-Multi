@@ -32,6 +32,8 @@ struct GlassBar: View {
     @State private var heart = CGRect.zero
     @State private var axis: Axis?
     @State private var width: CGFloat = 1
+    @State private var scrubID: String?
+    @GestureState private var isDragging = false
 
     private var canScrub: Bool { post.live == nil && !post.isGallery }
     /// 正在横着拖，一张张翻图
@@ -106,6 +108,9 @@ struct GlassBar: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = max($0, 1) }
         .onTapGesture { if clean == nil { open() } }
         .highPriorityGesture(drag, isEnabled: clean?.isZoomed != true)
+        .onChange(of: isDragging) { _, active in if !active { cancelDrag() } }
+        .onChange(of: post.id) { cancelDrag() }
+        .onDisappear { cancelDrag() }
         .glassEffect(hasGlass ? .regular : .identity, in: .capsule)
         .animation(.smooth(duration: 0.28), value: post.id)
         .animation(.smooth(duration: 0.2), value: scrub == nil)
@@ -143,6 +148,7 @@ struct GlassBar: View {
 
     private var drag: some Gesture {
         DragGesture(minimumDistance: 8)
+            .updating($isDragging) { _, state, _ in state = true }
             .onChanged { g in
                 if axis == nil {
                     axis = abs(g.translation.width) > abs(g.translation.height) ? .horizontal : .vertical
@@ -155,19 +161,36 @@ struct GlassBar: View {
                     model.pool.show(page: Int((from + g.translation.width / one).rounded()))
                     return
                 }
-                guard axis == .horizontal, canScrub else { return }
-                let total = max(model.pool.clock.duration, 0.1)
-                let t = min(max(from + g.translation.width / width * total, 0), total)
-                scrub = t
-                model.pool.scrub(to: t, final: false)
+                guard axis == .horizontal, canScrub, let time = dragTime(g.translation.width) else { return }
+                scrubID = post.id
+                scrub = time
+                model.pool.scrub(to: time, final: false)
             }
             .onEnded { g in
                 if axis == .vertical, clean == nil, g.translation.height < -20 { open() }
-                if let t = scrub { model.pool.scrub(to: t, final: true) }
-                scrub = nil
-                flips = false
-                axis = nil
+                if scrubID == post.id, let time = dragTime(g.translation.width) {
+                    model.pool.scrub(to: time, final: true)
+                    scrubID = nil
+                    scrub = nil
+                }
+                cancelDrag()
             }
+    }
+
+    private func dragTime(_ distance: CGFloat) -> Double? {
+        let duration = model.pool.clock.duration
+        guard model.pool.currentID == post.id, duration.isFinite, duration > 0 else { return nil }
+        return min(max(from + Double(distance / width) * duration, 0), duration)
+    }
+
+    private func cancelDrag() {
+        if let id = scrubID {
+            model.pool.cancelScrub(for: id)
+            scrubID = nil
+            scrub = nil
+        }
+        flips = false
+        axis = nil
     }
 }
 
@@ -243,6 +266,12 @@ private struct ScrubTime: View {
         .font(time == nil ? .subheadline : .title3)
         .monospacedDigit()
         .frame(maxWidth: .infinity)
+        .overlay(alignment: .leading) {
+            if time != nil, clock.isSeekingFrame {
+                ProgressView().controlSize(.mini).tint(.white).padding(.leading, 12)
+                    .accessibilityLabel("正在加载预览")
+            }
+        }
     }
 }
 

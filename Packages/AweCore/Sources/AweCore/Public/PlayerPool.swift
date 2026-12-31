@@ -11,6 +11,7 @@ public final class PlaybackClock {
     public internal(set) var duration: Double = 0
     public internal(set) var isPaused = false
     public internal(set) var isWaiting = false
+    public internal(set) var isSeekingFrame = false
     public internal(set) var quality: Quality = .auto
     /// 正在后台准备的清晰度，备好才换上
     public internal(set) var pendingQuality: Quality?
@@ -304,6 +305,7 @@ public final class PlayerPool {
 
     /// 放完一遍：外面不管就从头再来
     private func finished(_ s: Slot) {
+        guard !isSeeking else { return }
         if onFinish?() == true { return }
         if s.leads { s.sound?.lead(at: 0, rate: effectiveRate); return }
         if onReachEnd?() == true { return }
@@ -320,6 +322,7 @@ public final class PlayerPool {
         // 下一条若预热在别的槽里，先撤掉，腾给小窗这个播放器
         for o in slots where o !== s && o.postID == next.id { release(o) }
         // 收掉当前条的观察，但不停这个播放器（小窗继续显示它）
+        resetSeek(in: s)
         switching?.cancel(); switching = nil
         boost = nil
         if let (p, t) = ticker { p.removeTimeObserver(t); ticker = nil }
@@ -417,6 +420,7 @@ public final class PlayerPool {
     }
 
     private func leave(_ id: String?) {
+        resetSeek(in: slot(id))
         switching?.cancel(); switching = nil
         boost = nil
         if let (p, t) = ticker { p.removeTimeObserver(t); ticker = nil }
@@ -447,29 +451,31 @@ public final class PlayerPool {
         let id = post.id, player = s.player, streamed = post.live == nil && !post.isGallery
         let token = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
-                guard let self, self.currentID == id, self.slot(id)?.leads != true, let item = player.currentItem else { return }
+                guard let self, self.currentID == id, let current = self.slot(id), current.player === player,
+                      !current.leads, let item = player.currentItem else { return }
                 let now = t.seconds
                 // 图集里放的是配乐，进度按第几张算
                 guard post.live != nil || !post.isGallery else { return }
-                if !self.isSeeking { self.clock.time = now }
                 let d = item.duration.seconds
                 if d.isFinite, d > 0, abs(d - self.clock.duration) > 0.05 { self.clock.duration = d }
+                guard !self.isSeeking, now.isFinite else { return }
+                self.clock.time = now
                 guard streamed else { return }
                 DYStreamStore.shared.setPlayhead(id, now)
                 if let r = item.loadedTimeRanges.map(\.timeRangeValue).first(where: { $0.containsTime(t) }) {
                     DYStreamStore.shared.setBuffered(id, r.end.seconds - now)
                 }
-                guard !self.isSeeking, DanmakuSettings.shared.isOn else { return }
+                guard DanmakuSettings.shared.isOn else { return }
                 // 只是划过去的不拉
                 if now > 0.4 { self.tracks[id]?.need(at: now) }
                 self.danmaku { $0.sync(now, playing: self.isRolling, rate: Double(self.effectiveRate)) }
             }
         }
         ticker = (player, token)
-        status = player.observe(\.timeControlStatus, options: [.initial]) { [weak self] p, _ in
-            let waiting = p.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        status = player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] p, _ in
             Task { @MainActor in
-                guard let self, self.currentID == id else { return }
+                guard let self, self.currentID == id, self.slot(id)?.player === p else { return }
+                let waiting = p.timeControlStatus == .waitingToPlayAtSpecifiedRate
                 self.clock.isWaiting = waiting
                 if waiting, streamed { self.resumeWhenReady(id, p) }
             }
@@ -483,7 +489,7 @@ public final class PlayerPool {
         stalled = Task { [weak self] in
             while true {
                 try? await Task.sleep(for: .milliseconds(300))
-                guard !Task.isCancelled, let self, self.currentID == id, player.timeControlStatus == .waitingToPlayAtSpecifiedRate, let item = player.currentItem else { return }
+                guard !Task.isCancelled, let self, self.currentID == id, self.slot(id)?.player === player, !self.isSeeking, player.timeControlStatus == .waitingToPlayAtSpecifiedRate, let item = player.currentItem else { return }
                 let now = player.currentTime(), end = item.loadedTimeRanges.map(\.timeRangeValue).first { $0.containsTime(now) }?.end.seconds ?? now.seconds
                 DYStreamStore.shared.setBuffered(id, end - now.seconds)
                 if end - now.seconds > 3 || end > item.duration.seconds - 0.5 { player.playImmediately(atRate: self.effectiveRate); return }
@@ -493,7 +499,7 @@ public final class PlayerPool {
 
     private func start(_ s: Slot) {
         // 声音归谁出还没定，定下来会再来一次
-        guard s.settling == nil else { return }
+        guard s.settling == nil, !isSeeking else { return }
         DispatchQueue.global(qos: .userInitiated).async { AudioSession.activate() }
         s.player.defaultRate = effectiveRate
         if s.leads || isAway, s.sound != nil {
@@ -535,7 +541,7 @@ public final class PlayerPool {
 
     /// 在系统小窗里按过暂停或播放，回来跟上
     public func matchPlayer() {
-        guard !suspended, let s = slot(currentID), !s.leads, s.settling == nil else { return }
+        guard !suspended, !isSeeking, let s = slot(currentID), !s.leads, s.settling == nil else { return }
         let stopped = s.player.rate == 0
         guard stopped != userPaused else { return }
         userPaused = stopped
@@ -628,38 +634,92 @@ public final class PlayerPool {
         if let id = currentID, let room = posts[id]?.live { tune(on ? nil : room); return }
         if clock.pageCount > 0, on || !userPaused { slides.run(!on) }
         guard let s = slot(currentID) else { return }
-        if on { halt(s) } else if !userPaused { start(s) }
+        if on {
+            if isPreviewing { resetSeek(in: s); syncSeekTime(in: s) }
+            halt(s)
+        } else if !userPaused { start(s) }
     }
 
     // MARK: 进度
 
-    @ObservationIgnored private var isSeeking = false
-    @ObservationIgnored private var seekTarget: Double?
+    @ObservationIgnored private var seeks = PlaybackSeekQueue()
+    @ObservationIgnored private var isPreviewing = false
+    private var isSeeking: Bool { isPreviewing || seeks.active != nil }
 
-    /// 拖动中连续调用：上一次跳完才跳下一次，只追最新的位置
+    /// 拖动时暂停播放，用当前播放器显示预览。松手后保留原来的播放或暂停状态。
     public func scrub(to seconds: Double, final: Bool) {
-        clock.time = seconds
-        seekTarget = seconds
-        if final, let id = currentID { DYStreamStore.shared.noteSeek(id); DYStreamStore.shared.setPlayhead(id, seconds) }
-        danmaku { $0.seek(seconds, playing: false, rate: Double(effectiveRate)) }
-        if let s = slot(currentID), s.leads {
+        guard let id = currentID, let post = posts[id], post.live == nil, !post.isGallery,
+              let s = slot(id), let item = s.player.currentItem,
+              let time = PlaybackSeekQueue.target(seconds, duration: clock.duration) else { return }
+        clock.time = time
+        if s.leads {
             rejoining?.cancel()
-            if final { s.sound?.lead(at: seconds, rate: userPaused ? 0 : effectiveRate); if !isAway { rejoin(s) } }
+            if final {
+                positionStream(id, at: time)
+                s.sound?.lead(at: time, rate: userPaused ? 0 : effectiveRate)
+                if !isAway { rejoin(s) }
+            }
             return
         }
-        guard !isSeeking else { return }
-        isSeeking = true
-        chase(final: final)
+        let replacesSeek = final && seeks.active != nil
+        isPreviewing = !final
+        let request = seeks.submit(time, final: final)
+        s.player.pause()
+        stalled?.cancel()
+        if replacesSeek { item.cancelPendingSeeks() }
+        if let request { seek(request, in: s, item: item, id: id) }
     }
 
-    private func chase(final: Bool) {
-        guard let t = seekTarget, let s = slot(currentID) else { isSeeking = false; return }
-        seekTarget = nil
-        let tol = CMTime(seconds: final ? 0.1 : 0.4, preferredTimescale: 600)
-        s.player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: tol, toleranceAfter: tol) { [weak self] _ in
+    /// 手势被系统打断时，释放播放器，沿已显示的位置继续。
+    public func cancelScrub(for id: String) {
+        guard currentID == id, isPreviewing, let s = slot(id) else { return }
+        resetSeek(in: s)
+        syncSeekTime(in: s)
+        if !userPaused, !suspended { start(s) }
+    }
+
+    private func resetSeek(in s: Slot?) {
+        let active = seeks.active != nil
+        seeks.reset()
+        isPreviewing = false
+        clock.isSeekingFrame = false
+        if active { s?.player.currentItem?.cancelPendingSeeks() }
+    }
+
+    private func positionStream(_ id: String, at time: Double) {
+        DYStreamStore.shared.noteSeek(id)
+        DYStreamStore.shared.setPlayhead(id, time)
+    }
+
+    private func syncSeekTime(in s: Slot) {
+        let time = s.time
+        guard time.isFinite else { return }
+        clock.time = time
+        if let id = s.postID { DYStreamStore.shared.setPlayhead(id, time) }
+        danmaku { $0.seek(time, playing: false, rate: Double(effectiveRate)) }
+    }
+
+    private func seek(_ request: PlaybackSeekQueue.Request, in s: Slot, item: AVPlayerItem, id: String) {
+        clock.isSeekingFrame = true
+        positionStream(id, at: request.time)
+        danmaku { $0.seek(request.time, playing: false, rate: Double(effectiveRate)) }
+        let tolerance = CMTime(seconds: request.final ? 0.08 : 0.25, preferredTimescale: 600)
+        let target = CMTime(seconds: request.time, preferredTimescale: 600)
+        let after: CMTime = request.time + tolerance.seconds >= clock.duration ? .zero : tolerance
+        let player = s.player
+        player.seek(to: target, toleranceBefore: tolerance, toleranceAfter: after) { [weak self, weak s, weak item] _ in
             Task { @MainActor in
-                guard let self else { return }
-                if self.seekTarget != nil { self.chase(final: final) } else { self.isSeeking = false }
+                guard let self, let s, let item, self.currentID == id, s.player === player,
+                      player.currentItem === item, self.seeks.active == request else { return }
+                if let next = self.seeks.complete(request) {
+                    self.seek(next, in: s, item: item, id: id)
+                } else {
+                    self.clock.isSeekingFrame = false
+                    if request.final {
+                        self.syncSeekTime(in: s)
+                        if !self.userPaused, !self.suspended { self.start(s) }
+                    }
+                }
             }
         }
     }
@@ -668,7 +728,7 @@ public final class PlayerPool {
 
     /// 新清晰度在后台的播放器里备好、跳到同一时间，再整个换上。备好之前旧画面照常播。
     public func setQuality(_ q: Quality) {
-        guard let id = currentID, let post = posts[id], let s = slot(id), post.live == nil, !post.isGallery,
+        guard !isSeeking, let id = currentID, let post = posts[id], let s = slot(id), post.live == nil, !post.isGallery,
               q != clock.quality || clock.pendingQuality != nil else { return }
         switching?.cancel()
         guard q != clock.quality else { clock.pendingQuality = nil; return }
@@ -701,7 +761,7 @@ public final class PlayerPool {
                 let gap = (item.currentTime().seconds - s.time) / Double(max(self.effectiveRate, 0.5))
                 if gap > 0.02 { try? await Task.sleep(for: .seconds(min(gap, 1.2))) }
             }
-            guard !Task.isCancelled, self.currentID == id, s.postID == id else { return giveUp() }
+            guard !Task.isCancelled, self.currentID == id, s.postID == id, !self.isSeeking else { return giveUp() }
             self.swap(next, sound, into: s, post: post)
             self.clock.quality = q
             self.clock.pendingQuality = nil

@@ -95,7 +95,7 @@ struct WatchScreen: View {
                               // 面板直接盖在画面上，画面不动。只有半折时才分成两半，各占一边
                               systemRight: fold == nil || side == 0 ? rail : 0, obstruction: fold == nil ? 0 : below,
                               dock: docks ? safe.leading + 12 + Self.sideWidth + 12 : 0, closesOnTap: showsTools || fold == nil && showsPanel,
-                              isScrollEnabled: isWide || fold != nil || !showsPanel,
+                              isScrollEnabled: scrub == nil && (isWide || fold != nil || !showsPanel),
                               onDoubleTap: like, onTap: tapped,
                               onSpread: { withAnimation(Self.shrink) { isClean = true; showsTools = false; readsAll = false } },
                               onZoom: { on in if isZoomed != on { withAnimation(Self.shrink) { isZoomed = on } } },
@@ -402,7 +402,7 @@ struct WatchScreen: View {
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: Binding(get: { router.stream }, set: { if let s = $0, isFront { router.stream = s } }))
             .scrollIndicators(.hidden)
-            .scrollDisabled(showsPanel || writes || showsTools || isClean || isLocked)
+            .scrollDisabled(showsPanel || writes || showsTools || isClean || isLocked || scrub != nil)
             .onScrollPhaseChange { old, phase, at in
                 isSwiping = phase == .interacting || phase == .decelerating
                 // 已经在最前面了还往右拉：回首页
