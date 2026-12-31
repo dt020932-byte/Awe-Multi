@@ -12,11 +12,11 @@ Awe Multi 是基于 [huami1314/Awe](https://github.com/huami1314/Awe) 的第三�
 
 ## 安装与更新
 
-1. 登录有仓库访问权限的 GitHub 账号，打开 [Awe Multi Releases](https://github.com/dt020932-byte/Awe-Multi/releases/latest)。
-2. 在发行页下载 IPA。安装包为未签名版本，需要签名后安装，设备需运行 **iOS 26.0 或以上**。
-3. 将来更新时，从同一发行页下载新版。应用内可从「我 → 设置 → 查看版本发布」在浏览器中打开该页面。
+1. 打开 [Awe Multi Releases](https://github.com/dt020932-byte/Awe-Multi/releases/latest)，在附件中下载以 `-unsigned.ipa` 结尾的安装包。
+2. 确认设备运行 **iOS 26.0 或以上**，给 IPA 签名后安装。
+3. 更新时可在应用内打开「我 → 设置 → 查看版本发布」，从同一页面下载新版，再签名安装。
 
-请认准 **Awe Multi** 的发行页。上游 Awe 的安装包不含本项目的多账号和消息修改。各版变更见 [更新日志](CHANGELOG.md)。
+各版变更见 [更新日志](CHANGELOG.md)。
 
 ## 本修改版的功能
 
@@ -39,17 +39,6 @@ Awe Multi 是基于 [huami1314/Awe](https://github.com/huami1314/Awe) 的第三�
 - **视频交互**：弹幕、播放速度和清晰度调节、双指清屏、画中画，以及 iPhone Duo 的外屏、内屏和半折布局。
 - **听抖音**：把视频流或搜索结果当作歌单播放，支持锁屏切换和定时停止。
 - **互动**：评论、回复、表情、配图、@ 提及、点赞和收藏。涉及账号的操作需登录抖音。
-
-## 从源码构建
-
-需要 macOS、**Xcode 27.1 或以上**以及 [XcodeGen](https://github.com/yonaskolb/XcodeGen)。发行构建使用 Xcode 27.2。
-
-```sh
-brew install xcodegen
-./scripts/build-ipa.sh
-```
-
-在仓库根目录执行以上命令，产物为未签名的 `build/Awe.ipa`。若要构建特定发行版，请使用发行页附带的对应源码或检出该版本的 Git 标签。
 
 ## 测试与反馈
 
