@@ -4,7 +4,7 @@
 
 <h1 align="center">Awe Multi</h1>
 
-[版本 1.2.2](CHANGELOG.md) · **iOS 26.0+** · [GPL-3.0-only](LICENSE)
+[安装版 1.2.1](https://github.com/dt020932-byte/Awe-Multi/releases/tag/v1.2.1) · [源码版本 1.2.2](CHANGELOG.md) · **iOS 26.0+** · [GPL-3.0-only](LICENSE)
 
 Awe Multi 是基于 [huami1314/Awe](https://github.com/huami1314/Awe) 的第三方抖音 iOS 客户端修改版。本项目以[上游提交 `eadc9ee`](https://github.com/huami1314/Awe/commit/eadc9eee9bda6aecbfc197c23d5b0a00f19d6fb4)为基础，保留原有的视频浏览体验，增加多账号切换，并恢复私信发送和视频分享。
 
@@ -14,7 +14,9 @@ Awe Multi 是基于 [huami1314/Awe](https://github.com/huami1314/Awe) 的第三�
 
 1. 设备需运行 **iOS 26.0 或以上**。打开 [Awe Multi 发布页](https://github.com/dt020932-byte/Awe-Multi/releases/latest)，在附件中下载 `Awe-Multi-版本号-unsigned.ipa`。
 2. IPA 为未签名安装包。请用你的签名工具对 IPA 签名，再安装到设备。
-3. 更新时，在应用里打开「我 → 设置 → 检测更新」查找新版，也可从「查看版本发布」直接下载。想覆盖安装并保留登录状态时，请沿用现有安装使用的签名方式和应用标识。
+3. 已安装 1.2.1 时，可从「我 → 设置 → 查看版本发布」下载新版。想覆盖安装并保留登录状态时，请沿用现有安装使用的签名方式和应用标识。
+
+1.2.1 支持拖动进度预览。1.2.2 源码增加了「检测更新」，连接到 Awe Multi 的发布页，目前还没有 1.2.2 IPA。
 
 各版变更见 [更新日志](CHANGELOG.md)。
 
