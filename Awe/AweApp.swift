@@ -191,11 +191,6 @@ struct RootView: View {
             }
         }
         .onAppear { AweClient.logLaunch("root") }
-        .task {
-            // 先让视频出来
-            try? await Task.sleep(for: .seconds(4))
-            await Updater.shared.peek()
-        }
         .task(id: "\(client.generation)|\(client.session)") {
             guard client.session != .unknown else { return }
             if client.generation > 0 { Task { await router.recommended.renew() } }

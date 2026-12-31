@@ -52,7 +52,7 @@ struct SettingsScreen: View {
                     .disabled((cache ?? 0) == 0)
                 }
                 Section {
-                    Link(destination: URL(string: "https://github.com/huami1314/Awe/issues")!) {
+                    Link(destination: URL(string: "https://github.com/dt020932-byte/Awe-Multi/issues")!) {
                         HStack { Text("反馈"); Spacer(); Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
                     }
                     .foregroundStyle(.primary).accessibilityHint("在 GitHub 上打开")
@@ -60,7 +60,7 @@ struct SettingsScreen: View {
                 }
                 Section {
                     VersionRow()
-                    UpdateRow()
+                    Link("查看版本发布", destination: URL(string: "https://github.com/dt020932-byte/Awe-Multi/releases/latest")!)
                     NavigationLink("开源许可") { LicensesScreen().page() }
                 }
                 if client.session == .signedIn {

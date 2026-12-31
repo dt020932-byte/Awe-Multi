@@ -2,64 +2,68 @@
   <img src="docs/icon.png" alt="Awe" width="112" height="112">
 </p>
 
-<h1 align="center">Awe</h1>
+<h1 align="center">Awe Multi</h1>
 
-[![Version](https://img.shields.io/github/v/release/huami1314/Awe?label=version&color=161823)](https://github.com/huami1314/Awe/releases/latest)
-[![Platform](https://img.shields.io/badge/iOS-26%2B-161823?logo=apple)](#安装)
-[![SwiftUI](https://img.shields.io/badge/Swift-SwiftUI-orange?logo=swift)](https://github.com/huami1314/Awe)
-[![License](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
+[版本 1.2.0](CHANGELOG.md) · **iOS 26.0+** · [GPL-3.0-only](LICENSE)
 
-第三方抖音客户端，适配 iPhone Duo 与普通 iPhone。
+Awe Multi 是基于 [huami1314/Awe](https://github.com/huami1314/Awe) 的第三方抖音 iOS 客户端修改版。本项目以[上游提交 `eadc9ee`](https://github.com/huami1314/Awe/commit/eadc9eee9bda6aecbfc197c23d5b0a00f19d6fb4)为基础，保留原有的视频浏览体验，增加多账号切换，并恢复私信发送和视频分享。
 
-> **测试环境**：iPhone Duo、iPhone 18 Pro Max · iOS `27.2`
+感谢原作者 **huami1314** 和 [Awe 的所有贡献者](https://github.com/huami1314/Awe/graphs/contributors)。原项目的版权声明及第三方署名见 [NOTICE](NOTICE)。
 
-## 功能
+## 安装与更新
 
-- **视频流**：推荐、关注、同城、直播，左右滑切换，可排序、可隐藏；支持图文和实况照片。
-- **弹幕倍速**：弹幕显示与发送，倍速、清晰度选档，长按加速可左右换挡、下滑锁定。
-- **清屏**：双指放大进入清屏，返回桌面转为画中画。
-- **听抖音**：将视频流或搜索结果当作歌单播放，跳过直播和图文，锁屏切换上下条，支持定时停止。
-- **多账号**：进入「我 → 设置 → 账号」，点「添加账号」登录其他账号。每次使用一个账号，点头像或昵称切换。左滑可从本机移除其他账号，退出登录只影响当前账号。
-- **互动**：评论、回复、表情、配图、@，点赞、收藏、火花，私信与互动消息，分享给好友可多选。需登录抖音。
-- **折叠屏**：外屏、内屏、半折分别适配布局。
+1. 登录有仓库访问权限的 GitHub 账号，打开 [Awe Multi Releases](https://github.com/dt020932-byte/Awe-Multi/releases/latest)。
+2. 在发行页下载 IPA。安装包为未签名版本，需要签名后安装，设备需运行 **iOS 26.0 或以上**。
+3. 将来更新时，从同一发行页下载新版。应用内可从「我 → 设置 → 查看版本发布」在浏览器中打开该页面。
 
-私信文字和图片发送失败后可点红色图标重试。分享给多人时，「重试」只发送给明确失败的联系人。看到「未确认」请先查看聊天记录，避免重复发送。视频已发出但留言失败时，只需单独补发文字。
+请认准 **Awe Multi** 的发行页。上游 Awe 的安装包不含本项目的多账号和消息修改。各版变更见 [更新日志](CHANGELOG.md)。
 
-## 安装
+## 本修改版的功能
 
-本地修改版需按下方编译步骤生成安装包。上游发布的安装包不包含这里的改动。
+### 多账号登录与切换
 
-[Releases](https://github.com/huami1314/Awe/releases/latest) 下载 `Awe.ipa`，用自己的证书签名安装，需要 iOS 26 以上。有新版本时应用内会提醒。
+在「我 → 设置 → 账号」点「添加账号」，完成扫码或手机号登录。每次只使用一个账号，各账号分别保存登录状态。点账号列表中的头像或昵称即可切换，重启应用会回到上次选中的账号。
 
-## 编译
+左滑其他账号可从本机移除。退出登录只影响当前账号。新增账号时取消登录，会继续使用原账号。
 
-需要 Xcode 27.1 以上和 [XcodeGen](https://github.com/yonaskolb/XcodeGen)。
+### 私信与视频分享
+
+- 登录后可在聊天中发送文字或图片。明确失败的消息可点红色图标重试。若提示「未确认」，先查看聊天记录，避免重复发送。
+- 在视频的分享菜单中选择联系人或群聊，可选多人并附上留言。发送给多人时，重试只会发给明确失败的对象。视频已送达但留言失败时，可在聊天中单独补发文字。
+
+已在真机确认可添加多个账号和发送私信。图片、视频分享和异常回执另有离线测试，完整的真机回归步骤见下文。
+
+## 继承自 Awe 的功能
+
+- **浏览与播放**：推荐、关注、同城、直播、图文和实况照片，支持频道排序与隐藏。
+- **视频交互**：弹幕、播放速度和清晰度调节、双指清屏、画中画，以及 iPhone Duo 的外屏、内屏和半折布局。
+- **听抖音**：把视频流或搜索结果当作歌单播放，支持锁屏切换和定时停止。
+- **互动**：评论、回复、表情、配图、@ 提及、点赞和收藏。涉及账号的操作需登录抖音。
+
+## 从源码构建
+
+需要 macOS、**Xcode 27.1 或以上**以及 [XcodeGen](https://github.com/yonaskolb/XcodeGen)。发行构建使用 Xcode 27.2。
 
 ```sh
 brew install xcodegen
-scripts/build-ipa.sh      # 产物是未签名的 build/Awe.ipa
+./scripts/build-ipa.sh
 ```
 
-## 账号与消息回归测试
+在仓库根目录执行以上命令，产物为未签名的 `build/Awe.ipa`。若要构建特定发行版，请使用发行页附带的对应源码或检出该版本的 Git 标签。
 
-安装 Swift 6.2 和 Node.js 18 或以上版本后，在项目根目录运行 `scripts/test-account-chat.sh`。测试使用本地数据和模拟网页，不会向任何人发送消息。
+## 测试与反馈
 
-真机验收时可用两个自有账号互发。先登录 A，取消一次添加账号并确认仍为 A。再添加 B，重启后确认仍选中 B，切回 A 检查消息和联系人。用 A 向 B 发送相同文字两次、一张图片和一个带留言的视频，切回 B 核对数量和内容。最后退出 B，确认 A 仍可切换。
+使用 Swift 6.2 或以上版本及 Node.js 18 或以上版本，运行 `./scripts/test-account-chat.sh`。测试使用本地数据和模拟网页，不会发送真实消息。
 
-## 反馈
+真机回归可用两个自有账号。登录 A 后取消一次添加账号，确认仍为 A。添加 B 并重启，确认仍选中 B。切回 A，给 B 发送相同文字两次、一张图片和一个带留言的视频，然后切回 B 核对数量和内容。最后退出 B，确认 A 仍可切换。
 
-有问题或建议可以在 [Issues](https://github.com/huami1314/Awe/issues) 提出。
+多账号、私信、分享或本修改版安装问题，请在 [Awe Multi Issues](https://github.com/dt020932-byte/Awe-Multi/issues) 反馈。可附上版本号、iOS 版本和复现步骤。发送截图和诊断日志前，请遮盖手机号、私信内容和登录凭据。
 
-## 鸣谢
+## 开源许可与鸣谢
 
-部分接口参考了 [DouDuo](https://github.com/81199000/DouDuo) 和 [douyin-tv](https://github.com/Amor5207/douyin-tv)。
+- **Awe** 由 [huami1314](https://github.com/huami1314) 及上游贡献者开发。保留 `Copyright (C) 2026 huami1314`。
+- **DouDuo**、**douyin-tv** 和 **province-city-china** 的来源、版权及各自许可详见 [NOTICE](NOTICE)。也感谢这些项目的作者和贡献者。
 
-## 免责
+Awe Multi 沿用上游的 **GNU General Public License v3.0 only（GPL-3.0-only）**，详见 [LICENSE](LICENSE)。原版权、许可证全文及第三方声明随源码和应用保留。各发行版的对应源码可在本仓库按发行标签获取。
 
-核心功能基于抖音 Web 端实现，抖音改版后可能出现功能失效、异常等情况，会视情况尽力维护。
-
-使用第三方客户端存在相应风险，不排除账号被封禁、封控等情况。使用即视为同意自行承担全部风险，作者不负任何责任。
-
-## 许可
-
-[GPL-3.0](LICENSE)。与抖音、字节跳动无关，仅供学习研究。
+本项目是非官方客户端，与抖音及字节跳动无关联。抖音 Web 端的变化可能影响功能，使用第三方客户端存在账号受限风险。

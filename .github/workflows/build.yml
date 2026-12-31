@@ -75,10 +75,32 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: Awe
-      - name: 发布，日志取 CHANGELOG 里这一版的那段
+      - name: 校验 IPA 并发布对应源码
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           awk -v v="## ${GITHUB_REF_NAME#v}" '$0 == v {on=1; next} /^## /{on=0} on' CHANGELOG.md > notes.md
           [ -s notes.md ] || { echo "::error::CHANGELOG.md 里没有 ${GITHUB_REF_NAME#v}"; exit 1; }
-          gh release create "$GITHUB_REF_NAME" Awe.ipa --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+          version="${GITHUB_REF_NAME#v}"
+          python3 - "$version" <<'PY'
+          import plistlib, struct, sys, zipfile
+
+          prefix = 'Payload/Awe.app/'
+          with zipfile.ZipFile('Awe.ipa') as ipa:
+              assert ipa.testzip() is None
+              info = plistlib.loads(ipa.read(prefix + 'Info.plist'))
+              assert info['CFBundleShortVersionString'] == sys.argv[1]
+              assert 'iPhoneOS' in info['CFBundleSupportedPlatforms']
+              header = ipa.read(prefix + info['CFBundleExecutable'])[:16]
+              magic, cpu, _, kind = struct.unpack('<4I', header)
+              assert (magic, cpu, kind) == (0xfeedfacf, 0x0100000c, 2)
+              for name in ('LICENSE', 'NOTICE'):
+                  with open(name, 'rb') as source:
+                      assert ipa.read(prefix + name) == source.read()
+          PY
+          package="Awe-Multi-$version-unsigned.ipa"
+          source="Awe-Multi-$version-source.zip"
+          mv Awe.ipa "$package"
+          git archive --format=zip --prefix="Awe-Multi-$version/" -o "$source" HEAD
+          sha256sum "$package" "$source" > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" "$package" "$source" SHA256SUMS.txt --title "Awe Multi $version" --notes-file notes.md --verify-tag --latest

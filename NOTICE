@@ -2,6 +2,12 @@ Awe
 Copyright (C) 2026 huami1314
 https://github.com/huami1314/Awe
 
+Awe Multi is a modified version of Awe, based on upstream commit
+eadc9eee9bda6aecbfc197c23d5b0a00f19d6fb4. Changes dated 2026-12-31
+include multiple local accounts, private message sending and video sharing.
+The modified project is distributed under GPL-3.0-only.
+https://github.com/dt020932-byte/Awe-Multi
+
 This program is free software: you can redistribute it and/or modify it under
 the terms of the GNU General Public License, version 3, as published by the
 Free Software Foundation.
