@@ -19,7 +19,6 @@ final class Updater {
     }
 
     static let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-    private static let repo = "huami1314/Awe"
     /// 比现在新的版本号
     private(set) var latest: String?
     private var seen = UserDefaults.standard.string(forKey: "update.seen") { didSet { UserDefaults.standard.set(seen, forKey: "update.seen") } }
@@ -33,16 +32,16 @@ final class Updater {
         return URLSession(configuration: c, delegate: StaysPut(), delegateQueue: nil)
     }()
 
-    private static let site = "https://github.com/\(repo)"
-
     /// 打开时悄悄看一眼
     func peek() async { if let tag = try? await newest() { latest = Self.newer(tag) } }
 
     /// 最新一版的标签：看 releases/latest 跳到哪。还没发过版是 nil
     private func newest() async throws -> String? {
-        let (_, r) = try await session.data(from: URL(string: Self.site + "/releases/latest")!)
-        guard let to = (r as? HTTPURLResponse)?.value(forHTTPHeaderField: "Location").flatMap(URL.init(string:)) else { throw CheckError() }
-        return to.pathComponents.contains("tag") ? to.lastPathComponent : nil
+        let (_, response) = try await session.data(from: AweMultiRelease.latest)
+        guard let r = response as? HTTPURLResponse, (300..<400).contains(r.statusCode),
+              let location = r.value(forHTTPHeaderField: "Location"),
+              let tag = AweMultiRelease.tag(from: location) else { throw CheckError() }
+        return tag
     }
 
     /// 没有更新的就是 nil
@@ -51,22 +50,24 @@ final class Updater {
         do { tag = try await newest() } catch { throw CheckError() }
         latest = tag.flatMap(Self.newer)
         guard let tag, let latest else { return nil }
-        async let feed = read("/releases.atom")
-        async let files = read("/releases/expanded_assets/" + tag)
+        let name = AweMultiRelease.packageName(latest)
+        async let feed = read(AweMultiRelease.site.appending(path: "releases.atom"))
+        async let checksums = read(AweMultiRelease.asset(tag, "SHA256SUMS.txt"), followsRedirects: true)
         let entry = await feed.components(separatedBy: "<entry>").first { $0.contains("/releases/tag/\(tag)\"") } ?? ""
-        let list = await files
-        let path = list.firstMatch(of: /href="([^"]+\.ipa)"/).map { String($0.1) }
+        let sha256 = AweMultiRelease.checksum(in: await checksums, for: name)
         return Release(version: latest,
                        notes: entry.firstMatch(of: /<content[^>]*>([\s\S]*?)<\/content>/).map { Self.plain(String($0.1)) } ?? "",
                        date: entry.firstMatch(of: /<updated>([^<]+)</).flatMap { try? Date(String($0.1), strategy: .iso8601) },
-                       page: URL(string: Self.site + "/releases/tag/" + tag)!,
-                       // 名字是 CI 定死的，那一页没打开也知道地址
-                       package: URL(string: path.map { "https://github.com" + $0 } ?? Self.site + "/releases/download/\(tag)/Awe.ipa"),
-                       sha256: path == nil ? nil : list.firstMatch(of: /sha256:([0-9a-f]{64})/).map { String($0.1) })
+                       page: AweMultiRelease.page(tag),
+                       package: AweMultiRelease.asset(tag, name),
+                       sha256: sha256)
     }
 
-    private func read(_ path: String) async -> String {
-        guard let (d, r) = try? await session.data(from: URL(string: Self.site + path)!), (r as? HTTPURLResponse)?.statusCode == 200 else { return "" }
+    private func read(_ url: URL, followsRedirects: Bool = false) async -> String {
+        let request = URLRequest(url: url, timeoutInterval: 15)
+        let loader = followsRedirects ? URLSession.shared : session
+        guard let (d, r) = try? await loader.data(for: request),
+              (r as? HTTPURLResponse)?.statusCode == 200 else { return "" }
         return String(decoding: d, as: UTF8.self)
     }
 
@@ -86,7 +87,7 @@ final class Updater {
     private struct CheckError: LocalizedError { var errorDescription: String? { "检测失败，请稍后重试" } }
 
     private static func newer(_ tag: String) -> String? {
-        let v = tag.lowercased().hasPrefix("v") ? String(tag.dropFirst()) : tag
+        guard let v = AweMultiRelease.version(from: tag) else { return nil }
         return v.compare(current, options: .numeric) == .orderedDescending ? v : nil
     }
 
@@ -94,7 +95,7 @@ final class Updater {
     static func lcsign(_ r: Release) -> URL? {
         guard let package = r.package, UIApplication.shared.canOpenURL(URL(string: "loadcontroller://import")!) else { return nil }
         var c = URLComponents(string: "loadcontroller://import")!
-        c.queryItems = [.init(name: "url", value: package.absoluteString), .init(name: "name", value: "Awe_\(r.version).ipa")] + (r.sha256.map { [.init(name: "sha256", value: $0)] } ?? [])
+        c.queryItems = [.init(name: "url", value: package.absoluteString), .init(name: "name", value: AweMultiRelease.packageName(r.version))] + (r.sha256.map { [.init(name: "sha256", value: $0)] } ?? [])
         return c.url
     }
 

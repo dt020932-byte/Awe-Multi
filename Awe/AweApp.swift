@@ -191,6 +191,10 @@ struct RootView: View {
             }
         }
         .onAppear { AweClient.logLaunch("root") }
+        .task {
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            await Updater.shared.peek()
+        }
         .task(id: "\(client.generation)|\(client.session)") {
             guard client.session != .unknown else { return }
             if client.generation > 0 { Task { await router.recommended.renew() } }
